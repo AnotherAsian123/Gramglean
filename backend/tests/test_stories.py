@@ -407,3 +407,21 @@ def test_companion_userscript_and_ingest():
         assert not s.exec(select(LinkPayload)).all()  # payload consumed and removed
     assert {"story_9101", "story_9102"} <= media
     assert (config.DOWNLOAD_DIR / "carol").is_dir()
+
+
+# ---- SPA deep links ----------------------------------------------------------
+
+def test_spa_deep_links_fall_back_to_index(tmp_path):
+    """Refreshing /settings or /jobs/3 must serve the app, not a 404."""
+    from starlette.applications import Starlette
+    from app.main import SPAStaticFiles
+
+    (tmp_path / "index.html").write_text("<!doctype html><div id=root></div>")
+    (tmp_path / "app.js").write_text("console.log(1)")
+    spa = Starlette()
+    spa.mount("/", SPAStaticFiles(directory=str(tmp_path), html=True))
+    client = TestClient(spa)
+    for path in ("/", "/settings", "/gallery", "/jobs/3"):
+        r = client.get(path)
+        assert (r.status_code, "id=root" in r.text) == (200, True), path
+    assert client.get("/app.js").text == "console.log(1)"  # real files still served
