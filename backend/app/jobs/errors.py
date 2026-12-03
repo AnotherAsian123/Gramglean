@@ -13,7 +13,13 @@ from datetime import datetime, timezone
 
 import httpx
 
-from ..insta.client import FetchError, LoginRequired, PostUnavailable, RateLimited
+from ..insta.client import (
+    FetchError,
+    LoginRequired,
+    NoActiveStories,
+    PostUnavailable,
+    RateLimited,
+)
 
 
 def summarise_error(exc: BaseException) -> str:
@@ -21,7 +27,10 @@ def summarise_error(exc: BaseException) -> str:
     if isinstance(exc, RateLimited):
         base = "Instagram rate-limited this request. Wait a while or add more cookies."
     elif isinstance(exc, LoginRequired):
-        base = "This post needs a valid login. Upload a fresh cookies.txt in Settings."
+        base = "This link needs a valid login. Upload a fresh cookies.txt in Settings."
+    elif isinstance(exc, NoActiveStories):
+        base = ("No active stories found — they expire after 24 hours, or the "
+                "account is private and your cookie's account doesn't follow it.")
     elif isinstance(exc, PostUnavailable):
         base = "Post is unavailable — it may be deleted or the link is wrong."
     elif isinstance(exc, FetchError):

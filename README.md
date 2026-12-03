@@ -6,7 +6,7 @@
 
 Paste Instagram links, glean every image. **Gramglean** is a self-hosted
 Instagram downloader that runs as a single Docker container on Unraid (or
-anywhere Docker runs). Paste post/reel links to build a queue, manage it, and
+anywhere Docker runs). Paste post, reel or story links to build a queue, manage it, and
 hit **Download** when you're ready — the full-resolution media is archived
 into a local folder, with a sleek web UI and a built-in gallery.
 
@@ -20,7 +20,10 @@ into a local folder, with a sleek web UI and a built-in gallery.
 
 ## Features
 
-- 🔗 **Link in, images out** — paste any number of post/reel links, one per line.
+- 🔗 **Link in, images out** — paste any number of post/reel/story links, one per line.
+- 📖 **Stories & highlights** (needs a cookie) — a bare `stories/<username>/`
+  link grabs every currently active story for that account; item links,
+  highlight links and `instagram.com/s/…` share links work too.
 - 📋 **Manual queue** — links collect in a queue you can review, prune or clear;
   nothing downloads until you press Download.
 - 🎠 **Complete carousels, guaranteed.** Instagram's web player only keeps ~3
@@ -96,6 +99,29 @@ manifest lives:
 Both paths are normalized to the same structure; the highest-resolution
 rendition of each item is selected and downloaded in parallel by an
 `httpx` thread pool with retry + backoff.
+
+---
+
+## Stories and highlights
+
+Stories are only visible to a logged-in account, so these links need at
+least one cookies.txt uploaded (see below).
+
+| Link | Downloads |
+|---|---|
+| `instagram.com/stories/<username>/` | every story that account currently has active |
+| `instagram.com/stories/<username>/<id>/` | that one story item |
+| `instagram.com/stories/highlights/<id>/` | the whole highlight |
+| `instagram.com/s/<code>` (app share link) | the highlight (or the one item, if the link names it) |
+
+A username-only link is resolved to the account's numeric id
+(`/api/v1/users/web_profile_info/`), then its reel is read from
+`/api/v1/feed/reels_media/`. Each story item is archived as
+`<username>/<date>_story_<id>.jpg|.mp4`, keyed by its own id — so re-pasting a
+`stories/<username>/` link later only fetches stories you don't already have.
+Stories expire after 24 hours, and a private account's stories are only
+visible if the cookie's account follows it; both cases show
+"No active stories found".
 
 ---
 

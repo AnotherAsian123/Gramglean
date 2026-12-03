@@ -14,7 +14,13 @@ carousel. But the complete media data is always available server-side:
   with per-rendition width/height. The pk is derived offline from the
   shortcode (base64url), so no HTML round-trip is needed.
 
-Both paths normalise into PostInfo/PostItem. Renditions are picked by
+Stories (cookies required) come from `/api/v1/feed/reels_media/` — a user's
+active story reel (username resolved to its numeric id via
+`web_profile_info`) or a highlight reel. Each story item becomes its own
+PostInfo keyed `story_<pk>`, so archived items are skipped by pk no matter
+which link (all stories / one item / highlight) found them.
+
+All paths normalise into PostInfo/PostItem. Renditions are picked by
 width*height when dimensions are present, else the first candidate (Instagram
 orders candidates largest-first).
 """
@@ -29,7 +35,7 @@ from typing import Any, Optional
 import httpx
 
 from ..core import config
-from .urls import pk_from_shortcode
+from .urls import StoryTarget, pk_from_shortcode, story_target
 
 
 class FetchError(Exception):
@@ -49,6 +55,11 @@ class PostUnavailable(FetchError):
     """Post deleted, id wrong, or region-blocked."""
 
 
+class NoActiveStories(PostUnavailable):
+    """The story reel is empty: stories expired (24h), the item id is gone,
+    or the account is private and not followed by the cookie's account."""
+
+
 @dataclass
 class PostItem:
     index: int
@@ -65,6 +76,7 @@ class PostInfo:
     caption: Optional[str]
     taken_at: Optional[datetime]
     items: list[PostItem] = field(default_factory=list)
+    source_url: Optional[str] = None  # defaults to the /p/<shortcode>/ page
 
 
 def build_http_client(cookies: Optional[dict[str, str]] = None) -> httpx.Client:
@@ -100,10 +112,34 @@ def build_http_client(cookies: Optional[dict[str, str]] = None) -> httpx.Client:
     )
 
 
-def fetch_post(client: httpx.Client, shortcode: str, authenticated: bool) -> PostInfo:
+def fetch(client: httpx.Client, key: str, authenticated: bool) -> list[PostInfo]:
+    """Resolve a queue key (see urls.key_from_url) to one or more posts.
+
+    A post key yields exactly one PostInfo; a story/highlight key yields one
+    PostInfo per story item.
+    """
+    target = story_target(key)
+    if target is not None:
+        if not authenticated:
+            raise LoginRequired(
+                "Stories can only be fetched with a login cookie (none available)"
+            )
+        return _fetch_stories(client, target)
     if authenticated:
-        return _fetch_via_api(client, shortcode)
-    return _fetch_via_embed(client, shortcode)
+        return [_fetch_via_api(client, key)]
+    return [_fetch_via_embed(client, key)]
+
+
+# XHR-style headers for API calls (the client defaults describe a top-level
+# navigation, which these are not).
+def _xhr_headers(referer: str) -> dict[str, str]:
+    return {
+        "Accept": "*/*",
+        "Referer": referer,
+        "Sec-Fetch-Site": "same-origin",
+        "Sec-Fetch-Mode": "cors",
+        "Sec-Fetch-Dest": "empty",
+    }
 
 
 # --- authenticated: private web API ---------------------------------------
@@ -111,15 +147,7 @@ def fetch_post(client: httpx.Client, shortcode: str, authenticated: bool) -> Pos
 def _fetch_via_api(client: httpx.Client, shortcode: str) -> PostInfo:
     pk = pk_from_shortcode(shortcode)
     url = f"https://www.instagram.com/api/v1/media/{pk}/info/"
-    # XHR-style headers for the API call (the client defaults describe a
-    # top-level navigation, which this is not).
-    resp = client.get(url, headers={
-        "Accept": "*/*",
-        "Referer": f"https://www.instagram.com/p/{shortcode}/",
-        "Sec-Fetch-Site": "same-origin",
-        "Sec-Fetch-Mode": "cors",
-        "Sec-Fetch-Dest": "empty",
-    })
+    resp = client.get(url, headers=_xhr_headers(f"https://www.instagram.com/p/{shortcode}/"))
     _raise_for_status(resp)
     try:
         payload = resp.json()
@@ -127,6 +155,78 @@ def _fetch_via_api(client: httpx.Client, shortcode: str) -> PostInfo:
     except (ValueError, KeyError, IndexError) as exc:
         raise PostUnavailable(f"Media info API returned no item for {shortcode}") from exc
     return _normalise(item, shortcode)
+
+
+# --- authenticated: stories and highlights --------------------------------
+
+def _fetch_stories(client: httpx.Client, target: StoryTarget) -> list[PostInfo]:
+    if target.kind == "user":
+        referer = f"https://www.instagram.com/stories/{target.ident}/"
+        reel_id = _user_id(client, target.ident)
+        label = f"@{target.ident}"
+    else:
+        referer = f"https://www.instagram.com/stories/highlights/{target.ident}/"
+        reel_id = f"highlight:{target.ident}"
+        label = f"highlight {target.ident}"
+
+    resp = client.get(
+        "https://www.instagram.com/api/v1/feed/reels_media/",
+        params={"reel_ids": reel_id},
+        headers=_xhr_headers(referer),
+    )
+    _raise_for_status(resp)
+    try:
+        payload = resp.json()
+    except ValueError as exc:
+        raise FetchError(f"Story API returned non-JSON for {label}") from exc
+
+    reel = (payload.get("reels") or {}).get(reel_id)
+    if reel is None and payload.get("reels_media"):
+        reel = payload["reels_media"][0]
+    items = (reel or {}).get("items") or []
+    if target.item_pk is not None:
+        items = [i for i in items if str(i.get("pk")) == target.item_pk]
+    if not items:
+        what = f"story item {target.item_pk} of {label}" if target.item_pk else label
+        raise NoActiveStories(f"No active stories found for {what}")
+
+    reel_user = ((reel or {}).get("user") or {}).get("username")
+    return [_normalise_story(item, reel_user, referer) for item in items]
+
+
+def _user_id(client: httpx.Client, username: str) -> str:
+    resp = client.get(
+        "https://www.instagram.com/api/v1/users/web_profile_info/",
+        params={"username": username},
+        headers=_xhr_headers(f"https://www.instagram.com/{username}/"),
+    )
+    _raise_for_status(resp)
+    try:
+        user_id = resp.json()["data"]["user"]["id"]
+    except (ValueError, KeyError, TypeError) as exc:
+        raise PostUnavailable(f"Instagram user @{username} not found") from exc
+    return str(user_id)
+
+
+def _normalise_story(item: dict, reel_user: Optional[str], referer: str) -> PostInfo:
+    pk = str(item.get("pk") or str(item.get("id", "")).split("_")[0])
+    if not pk:
+        raise PostUnavailable("Story item has no id")
+    taken_at = item.get("taken_at")
+    username = (item.get("user") or {}).get("username") or reel_user
+    return PostInfo(
+        shortcode=f"story_{pk}",
+        username=username,
+        caption=None,
+        taken_at=(
+            datetime.fromtimestamp(taken_at, tz=timezone.utc).replace(tzinfo=None)
+            if isinstance(taken_at, (int, float)) else None
+        ),
+        items=[_normalise_child(item, 0)],
+        source_url=(
+            f"https://www.instagram.com/stories/{username}/{pk}/" if username else referer
+        ),
+    )
 
 
 # --- anonymous: embedded JSON in the post page ----------------------------

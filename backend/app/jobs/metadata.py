@@ -30,7 +30,7 @@ def metadata_payload(info: PostInfo, item: PostItem) -> dict:
         "media_type": item.media_type,
         "width": item.width,
         "height": item.height,
-        "source_url": f"https://www.instagram.com/p/{info.shortcode}/",
+        "source_url": info.source_url or f"https://www.instagram.com/p/{info.shortcode}/",
     }
 
 

@@ -158,8 +158,9 @@ export default function Home() {
             Keep every post you love
           </motion.h1>
           <p className="mt-3 text-sm text-thistle-400 sm:text-base">
-            Paste Instagram post links, build your queue, then download when
-            you're ready — every photo and video, full carousels included.
+            Paste Instagram post, reel or story links, build your queue, then
+            download when you're ready — every photo and video, full carousels
+            included.
           </p>
 
           <form onSubmit={(e) => void handleAdd(e)} className="mt-8 text-left">
@@ -171,7 +172,7 @@ export default function Home() {
               value={text}
               onChange={(e) => setText(e.target.value)}
               rows={4}
-              placeholder={"Paste Instagram links (one per line)\nhttps://www.instagram.com/p/…"}
+              placeholder={"Paste Instagram links (one per line)\nhttps://www.instagram.com/p/…\nhttps://www.instagram.com/stories/username/"}
               className="w-full resize-y rounded-2xl border border-mauve-500/60 bg-carbon-700/80 px-4 py-3.5 font-mono text-sm text-thistle-200 placeholder:text-thistle-600 shadow-inner transition-colors focus:border-rose-400/70"
             />
             <div className="mt-4 flex flex-wrap items-center justify-center gap-3">

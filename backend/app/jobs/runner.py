@@ -53,6 +53,10 @@ class JobRunner:
         self.downloaded = 0
         self.skipped = 0
         self.failed = 0
+        # (shortcode, child_index) already planned in this job: story links
+        # can overlap (all stories + one item), and nothing is in Media yet
+        # while the fetch phase runs.
+        self._planned: set[tuple[str, int]] = set()
         self._log: logging.Logger = logging.getLogger(__name__)
         self._err: logging.Logger = logging.getLogger(__name__)
         self._handlers: list[logging.Handler] = []
@@ -121,7 +125,7 @@ class JobRunner:
                 self._set_link(link.id, status="fetching")
                 while True:
                     try:
-                        info = ig.fetch_post(http, link.shortcode, authenticated=cookie is not None)
+                        infos = ig.fetch(http, link.shortcode, authenticated=cookie is not None)
                         break
                     except (ig.RateLimited, ig.LoginRequired) as exc:
                         if cookie is not None:
@@ -139,25 +143,26 @@ class JobRunner:
                             continue
                         # Anonymous and still refused: this link fails.
                         self._fail_link(link, exc)
-                        info = None
+                        infos = None
                         break
                     except ig.FetchError as exc:
                         self._fail_link(link, exc)
-                        info = None
+                        infos = None
                         break
                     except httpx.HTTPError as exc:
                         self._fail_link(link, exc)
-                        info = None
+                        infos = None
                         break
-                if info is None:
+                if infos is None:
                     continue
                 if cookie is not None:
                     cookiestore.mark_status(cookie.id, "ok", None)
-                new_items = self._plan_downloads(link, info)
+                new_items = self._plan_downloads(link, infos)
                 tasks.extend(new_items)
                 self._log.info(
-                    "Fetched %s: %d item(s), %d new",
-                    link.shortcode, len(info.items), len(new_items),
+                    "Fetched %s: %d post(s), %d item(s), %d new",
+                    link.shortcode, len(infos),
+                    sum(len(i.items) for i in infos), len(new_items),
                 )
         finally:
             http.close()
@@ -179,33 +184,45 @@ class JobRunner:
                 jar = None
         return ig.build_http_client(jar)
 
-    def _plan_downloads(self, link: Link, info: ig.PostInfo) -> list[dict]:
-        """Turn a PostInfo into download tasks, skipping archived items."""
+    def _plan_downloads(self, link: Link, infos: list[ig.PostInfo]) -> list[dict]:
+        """Turn PostInfos into download tasks, skipping archived items.
+
+        A post link yields one PostInfo; a story link yields one per story
+        item (keyed story_<pk>), so de-duplication is per (shortcode, index).
+        """
         with session_scope() as session:
             from sqlmodel import select
 
             existing = set(
                 session.exec(
-                    select(Media.child_index).where(Media.shortcode == link.shortcode)
+                    select(Media.shortcode, Media.child_index).where(
+                        Media.shortcode.in_([i.shortcode for i in infos])
+                    )
                 ).all()
             )
         tasks = []
         skipped_here = 0
-        for item in info.items:
-            if item.index in existing:
-                skipped_here += 1
-                continue
-            tasks.append({"link": link, "info": info, "item": item})
+        item_count = 0
+        for info in infos:
+            for item in info.items:
+                item_count += 1
+                ident = (info.shortcode, item.index)
+                if ident in existing or ident in self._planned:
+                    skipped_here += 1
+                    continue
+                self._planned.add(ident)
+                tasks.append({"link": link, "info": info, "item": item})
         with self._counter_lock:
-            self.total += len(info.items)
+            self.total += item_count
             self.skipped += skipped_here
+        first = infos[0]
         self._set_link(
             link.id,
             status="skipped" if not tasks else "fetching",
-            username=info.username,
-            caption=(info.caption or "")[:500] or None,
-            taken_at=info.taken_at,
-            media_count=len(info.items),
+            username=first.username,
+            caption=(first.caption or "")[:500] or None,
+            taken_at=first.taken_at,
+            media_count=item_count,
         )
         if not tasks and skipped_here:
             self._log.info("%s already fully archived; skipping", link.shortcode)

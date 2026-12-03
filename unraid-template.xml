@@ -14,7 +14,7 @@
   <Privileged>false</Privileged>
   <Support>https://github.com/AnotherAsian123/Gramglean/issues</Support>
   <Project>https://github.com/AnotherAsian123/Gramglean</Project>
-  <Overview>Paste Instagram links, glean every image. Gramglean downloads the full-resolution media from Instagram posts and reels — every image in a carousel, not just the visible ones — with optional cookie login for private posts, parallel downloads, a built-in gallery, and detailed failure logs.</Overview>
+  <Overview>Paste Instagram links, glean every image. Gramglean downloads the full-resolution media from Instagram posts, reels and stories — every image in a carousel, not just the visible ones — with optional cookie login for private posts, parallel downloads, a built-in gallery, and detailed failure logs.</Overview>
   <Category>MediaApp:Photos Tools: Downloaders:</Category>
   <WebUI>http://[IP]:[PORT:8080]/</WebUI>
   <Icon>https://raw.githubusercontent.com/AnotherAsian123/Gramglean/main/icon.png</Icon>
@@ -22,7 +22,7 @@
   <PostArgs/>
   <DonateText/>
   <DonateLink/>
-  <Description>Self-hosted Instagram link downloader. Paste one or more post/reel links and Gramglean archives every image and video in them at full resolution, including complete carousels. Re-submitting a link skips what is already archived. Supports multiple cookies.txt files with rotation, optional at-rest cookie encryption, and writes a detailed log entry for every resource that could not be downloaded.</Description>
+  <Description>Self-hosted Instagram link downloader. Paste one or more post, reel or story links and Gramglean archives every image and video in them at full resolution, including complete carousels. Re-submitting a link skips what is already archived. Supports multiple cookies.txt files with rotation, optional at-rest cookie encryption, and writes a detailed log entry for every resource that could not be downloaded.</Description>
   <Config Name="WebUI Port" Target="8080" Default="8080" Mode="tcp" Description="Port for the web interface." Type="Port" Display="always" Required="true" Mask="false">8080</Config>
   <Config Name="App config" Target="/config" Default="/mnt/user/appdata/gramglean" Mode="rw" Description="Database, cookies and logs." Type="Path" Display="always" Required="true" Mask="false">/mnt/user/appdata/gramglean</Config>
   <Config Name="Downloads" Target="/downloads" Default="/mnt/user/media/instagram" Mode="rw" Description="Where downloaded media is stored." Type="Path" Display="always" Required="true" Mask="false">/mnt/user/media/instagram</Config>

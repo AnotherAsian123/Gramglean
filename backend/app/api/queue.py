@@ -8,7 +8,7 @@ from sqlmodel import Session, select
 
 from ..db.database import get_session
 from ..db.models import Job, Link, QueueItem
-from ..insta.urls import InvalidLink, shortcode_from_url
+from ..insta.urls import InvalidLink, key_from_url
 from ..jobs.manager import manager
 from .jobs import JobWithLinks, RejectedLink
 
@@ -41,7 +41,7 @@ def add_to_queue(payload: QueueAdd, session: Session = Depends(get_session)) -> 
         if not url:
             continue
         try:
-            shortcode = shortcode_from_url(url)
+            shortcode = key_from_url(url)
         except InvalidLink as exc:
             rejected.append(RejectedLink(url=url, reason=str(exc)))
             continue
