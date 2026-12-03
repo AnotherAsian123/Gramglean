@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useId, useRef, useState } from "react";
-import { Cookie, Loader2, Lock, Trash2, Upload } from "lucide-react";
+import { Cookie, Download, Loader2, Lock, ShieldCheck, Trash2, Upload } from "lucide-react";
 import { api, errorMessage } from "../lib/api";
-import type { CookieFile, Settings as SettingsData } from "../lib/api";
+import type { CookieCheck, CookieFile, Settings as SettingsData } from "../lib/api";
 import { timeAgo } from "../lib/format";
 import { Page } from "../components/Layout";
 import StatusBadge from "../components/StatusBadge";
@@ -19,6 +19,7 @@ export default function Settings() {
   const [cookies, setCookies] = useState<CookieFile[]>([]);
   const [cookiesLoaded, setCookiesLoaded] = useState(false);
   const [uploading, setUploading] = useState(false);
+  const [checks, setChecks] = useState<Record<number, CookieCheck | "checking">>({});
   const { toast } = useToast();
 
   // Refs so the commit callback always reads the latest values, even when the
@@ -116,6 +117,23 @@ export default function Settings() {
     }
   };
 
+  const checkCookie = async (cookie: CookieFile) => {
+    setChecks((prev) => ({ ...prev, [cookie.id]: "checking" }));
+    try {
+      const result = await api.checkCookie(cookie.id);
+      setChecks((prev) => ({ ...prev, [cookie.id]: result }));
+      setCookies((prev) => prev.map((c) => (c.id === result.cookie.id ? result.cookie : c)));
+      toast(result.summary, result.status === "ok" ? "success" : "error");
+    } catch (err) {
+      setChecks((prev) => {
+        const next = { ...prev };
+        delete next[cookie.id];
+        return next;
+      });
+      toast(errorMessage(err));
+    }
+  };
+
   const deleteCookie = async (cookie: CookieFile) => {
     const confirmed = window.confirm(
       `Delete cookie file "${cookie.original_name}"? This cannot be undone.`,
@@ -195,8 +213,39 @@ export default function Settings() {
                 {cookie.last_error && (
                   <p className="mt-1 text-xs text-mahogany-300">{cookie.last_error}</p>
                 )}
+                {(() => {
+                  const check = checks[cookie.id];
+                  if (!check || check === "checking") return null;
+                  return (
+                    <div className="mt-1.5 text-xs">
+                      {check.status === "ok" && (
+                        <p className="text-thistle-200">{check.summary}</p>
+                      )}
+                      {check.notes.length > 0 && (
+                        <p className="mt-0.5 font-mono text-thistle-500">
+                          {check.notes.join(" · ")}
+                        </p>
+                      )}
+                    </div>
+                  );
+                })()}
               </div>
               <StatusBadge status={cookie.status} />
+              <button
+                type="button"
+                aria-label={`Check ${cookie.original_name}`}
+                title="Check this session with Instagram"
+                onClick={() => void checkCookie(cookie)}
+                disabled={checks[cookie.id] === "checking"}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-mauve-500/60 px-2.5 py-1.5 text-xs font-medium text-thistle-300 transition-colors hover:border-rose-500/60 hover:text-thistle-100 disabled:cursor-not-allowed disabled:opacity-60"
+              >
+                {checks[cookie.id] === "checking" ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+                ) : (
+                  <ShieldCheck className="h-3.5 w-3.5" aria-hidden="true" />
+                )}
+                Check
+              </button>
               <button
                 type="button"
                 role="switch"
@@ -232,6 +281,25 @@ export default function Settings() {
             </li>
           )}
         </ul>
+      </section>
+
+      {/* Browser companion */}
+      <section className="mb-10">
+        <h2 className="mb-1.5 text-lg font-semibold text-thistle-100">Browser companion</h2>
+        <p className="mb-4 text-sm text-thistle-500">
+          A fallback for when Instagram rate-limits the server. It adds a
+          "Gramglean" button to story pages in your own logged-in browser and
+          sends the stories Instagram already showed you, so the server doesn't
+          have to ask Instagram for them. Needs the Tampermonkey or Violentmonkey
+          extension; reinstall it if this server's address changes.
+        </p>
+        <a
+          href={api.companionScriptUrl}
+          className="inline-flex items-center gap-2 rounded-xl border border-mauve-500/60 bg-carbon-700/70 px-4 py-2.5 text-sm font-medium text-thistle-200 transition-colors hover:border-rose-500/60 hover:text-thistle-100"
+        >
+          <Download className="h-4 w-4" aria-hidden="true" />
+          Install userscript
+        </a>
       </section>
 
       {/* Download behaviour */}

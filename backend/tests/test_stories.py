@@ -22,6 +22,7 @@ import httpx  # noqa: E402
 import piexif  # noqa: E402
 import piexif.helper  # noqa: E402
 import pytest  # noqa: E402
+from fastapi.testclient import TestClient  # noqa: E402  (before httpx is mocked)
 from sqlmodel import select  # noqa: E402
 
 from app.core import config  # noqa: E402
@@ -29,6 +30,7 @@ from app.core.settings_service import EffectiveSettings  # noqa: E402
 from app.db.database import init_db, session_scope  # noqa: E402
 from app.db.models import CookieFile, Job, Link, Media  # noqa: E402
 from app.insta.urls import InvalidLink, key_from_url, story_target  # noqa: E402
+from app.jobs import runner as runner_module  # noqa: E402
 from app.jobs.runner import JobRunner  # noqa: E402
 
 # Smallest valid baseline JPEG (1x1 px), so EXIF embedding is exercised for real.
@@ -98,33 +100,53 @@ def _story_item(pk: int, video: bool = False) -> dict:
     return item
 
 
-_API_REQUESTS: list[httpx.Request] = []
+_REQUESTS: list[httpx.Request] = []  # everything sent to Instagram
+_IDS = {"alice": "111", "quiet": "222"}
+_SLOW_DOWN = {
+    "message": "Please wait a few minutes before you try again.",
+    "require_login": True, "status": "fail",
+}
+
+
+def _requests(path_part: str) -> list[httpx.Request]:
+    return [r for r in _REQUESTS if path_part in str(r.url)]
 
 
 def _instagram(request: httpx.Request) -> httpx.Response:
     url = request.url
-    if url.path.startswith("/api/"):
-        _API_REQUESTS.append(request)
-    if url.host == "cdn.test":
+    if url.host == "cdn.test" or url.host.endswith(".cdninstagram.com"):
         return httpx.Response(200, content=_JPEG if url.path.endswith(".jpg") else b"\x00mp4")
-    if url.path == "/api/v1/users/web_profile_info/":
-        if "sessionid" not in request.headers.get("cookie", ""):
+    _REQUESTS.append(request)
+    logged_in = "sessionid" in request.headers.get("cookie", "")
+    if url.path == "/web/search/topsearch/":
+        if not logged_in:
             return httpx.Response(401)
-        name = url.params["username"]
-        if name == "ghost":
-            return httpx.Response(404)
+        name = url.params["query"]
         if name == "busy":
-            return httpx.Response(429, json={
-                "message": "Please wait a few minutes before you try again.",
-                "require_login": True, "status": "fail",
-            })
-        return httpx.Response(200, json={"data": {"user": {"id": {"alice": "111", "quiet": "222"}[name]}}})
+            return httpx.Response(429, json=_SLOW_DOWN)
+        users = [{"user": {"pk": _IDS[name], "username": name}}] if name in _IDS else []
+        users.append({"user": {"pk": "999", "username": name + "_fan"}})  # near miss
+        return httpx.Response(200, json={"users": users},
+                              headers={"x-ig-set-www-claim": "hmac.TEST"})
+    if url.path == "/busy/":
+        return httpx.Response(429, json=_SLOW_DOWN)
+    if url.path == "/nosearch/":
+        return httpx.Response(200, text='<html><script>{"profile_id":"333"}</script></html>')
+    if url.path.startswith("/api/v1/users/") and url.path.endswith("/info/"):
+        user_id = url.path.split("/")[4]
+        if not logged_in or user_id == "43":
+            return httpx.Response(401, json=_SLOW_DOWN)
+        return httpx.Response(200, json={"user": {"username": "jono_throwaway"}})
     if url.path == "/api/v1/feed/reels_media/":
         reel_id = url.params["reel_ids"]
         if reel_id == "111":
             return httpx.Response(200, json={"reels": {"111": {
                 "user": {"username": "alice"},
                 "items": [_story_item(9001), _story_item(9002, video=True)],
+            }}})
+        if reel_id == "333":
+            return httpx.Response(200, json={"reels": {"333": {
+                "user": {"username": "nosearch"}, "items": [_story_item(9004)],
             }}})
         if reel_id == "highlight:555":
             # Older response shape: list under reels_media.
@@ -137,19 +159,22 @@ def _instagram(request: httpx.Request) -> httpx.Response:
 
 @pytest.fixture(scope="module", autouse=True)
 def _mock_instagram():
+    from app.core.logging_setup import setup_logging
+    setup_logging()
     init_db()
     mp = pytest.MonkeyPatch()
     mp.setattr(httpx, "Client", functools.partial(httpx.Client, transport=httpx.MockTransport(_instagram)))
+    mp.setattr(runner_module, "RATE_LIMIT_RETRY_WAIT", 0.0)
     yield
     mp.undo()
 
 
-def _add_cookie() -> int:
-    path = config.COOKIES_DIR / "cookies_test.txt"
+def _add_cookie(name: str = "test.txt", extra: str = "", enabled: bool = True) -> int:
+    path = config.COOKIES_DIR / f"cookies_{name}"
     path.write_text(".instagram.com\tTRUE\t/\tTRUE\t0\tsessionid\tabc\n"
-                    ".instagram.com\tTRUE\t/\tTRUE\t0\tcsrftoken\tdef\n")
+                    ".instagram.com\tTRUE\t/\tTRUE\t0\tcsrftoken\tdef\n" + extra)
     with session_scope() as s:
-        row = CookieFile(filename=path.name, original_name="test.txt")
+        row = CookieFile(filename=path.name, original_name=name, enabled=enabled)
         s.add(row)
         s.flush()
         return row.id
@@ -236,14 +261,17 @@ def test_rate_limited_story_reports_the_real_cause():
     assert link.status == "failed" and "rate-limited" in link.error
 
     detail = (config.LOGS_DIR / "failed_downloads.log").read_text()
+    # One wait-and-retry with the same cookie before giving up on it.
+    assert "rate-limited fetching story:busy with cookie 'test.txt'; retrying once in 0s" in detail
     assert "cookie 'test.txt' rate_limited while fetching story:busy; rotating" in detail
-    assert "url: https://www.instagram.com/api/v1/users/web_profile_info/?username=busy" in detail
+    assert len(_requests("topsearch/?query=busy")) == 2
+    assert "url: https://www.instagram.com/web/search/topsearch/?query=busy" in detail
     assert "http_status: 429" in detail
     assert "Please wait a few minutes" in detail  # Instagram's own explanation
 
 
 def test_api_calls_send_xhr_headers_not_navigation_headers():
-    api = [r for r in _API_REQUESTS if r.headers.get("cookie")]
+    api = [r for r in _requests("/api/v1/") if r.headers.get("cookie")]
     assert api, "expected authenticated API calls in earlier tests"
     for request in api:
         assert request.headers["X-Requested-With"] == "XMLHttpRequest"
@@ -251,3 +279,131 @@ def test_api_calls_send_xhr_headers_not_navigation_headers():
         assert request.headers["Sec-Fetch-Mode"] == "cors"
         assert "Upgrade-Insecure-Requests" not in request.headers
         assert "Sec-Fetch-User" not in request.headers
+
+
+# ---- option 1: username lookup --------------------------------------------
+
+def test_lookup_avoids_web_profile_info_and_is_cached():
+    assert not _requests("web_profile_info")
+    # story:alice ran in three jobs above, but its id was looked up once.
+    assert len(_requests("topsearch/?query=alice")) == 1
+    # The near-miss search result ("alice_fan") was not taken.
+    reels = [r.url.params["reel_ids"] for r in _requests("/api/v1/feed/reels_media/")]
+    assert "999" not in reels
+
+
+def test_profile_page_fallback_is_a_real_page_load():
+    job_id = _run(["story:nosearch"])
+    assert _links(job_id)["story:nosearch"].status == "done"
+    page = _requests("instagram.com/nosearch/")[-1]
+    assert page.headers["Sec-Fetch-Mode"] == "navigate"
+    for header in ("X-Requested-With", "X-IG-App-ID", "X-CSRFToken"):
+        assert header not in page.headers
+    with session_scope() as s:
+        assert s.exec(select(Media).where(Media.shortcode == "story_9004")).first()
+
+
+def test_www_claim_is_echoed_after_instagram_sets_it():
+    after_search = _requests("/api/v1/feed/reels_media/?reel_ids=333")[-1]
+    assert after_search.headers["X-IG-WWW-Claim"] == "hmac.TEST"
+
+
+# ---- cookie check ------------------------------------------------------------
+
+def _client():
+    # No lifespan: its shutdown would stop the shared job pool for later tests.
+    import contextlib
+    from app.main import app
+    return contextlib.nullcontext(TestClient(app))
+
+
+def test_cookie_check_reports_account_or_rejection():
+    good = _add_cookie("good.txt", ".instagram.com\tTRUE\t/\tTRUE\t0\tds_user_id\t42\n", enabled=False)
+    revoked = _add_cookie("revoked.txt", ".instagram.com\tTRUE\t/\tTRUE\t0\tds_user_id\t43\n", enabled=False)
+    expired = _add_cookie("expired.txt", enabled=False)
+    path = config.COOKIES_DIR / "cookies_expired.txt"
+    path.write_text(path.read_text().replace("\t0\tsessionid", "\t1600000000\tsessionid"))
+    partial = _add_cookie("partial.txt", enabled=False)
+
+    with _client() as client:
+        r = client.post(f"/api/cookies/{good}/check").json()
+        assert (r["status"], r["account"]) == ("ok", "jono_throwaway")
+        assert r["cookie"]["status"] == "ok"
+
+        r = client.post(f"/api/cookies/{revoked}/check").json()
+        assert r["status"] == "invalid" and "rejected this session" in r["summary"]
+        assert r["cookie"]["status"] == "invalid"
+
+        calls = len(_REQUESTS)
+        r = client.post(f"/api/cookies/{expired}/check").json()
+        assert r["status"] == "invalid" and "expired" in r["summary"]
+        assert any("EXPIRED 2020-09-13" in n for n in r["notes"])
+        r = client.post(f"/api/cookies/{partial}/check").json()
+        assert r["status"] == "error" and "ds_user_id" in r["summary"]
+        assert len(_REQUESTS) == calls  # both decided from the file alone
+
+    log = (config.LOGS_DIR / "gramglean.log").read_text()
+    assert "cookie check 'revoked.txt'" in log and "http_status: 401" in log
+
+
+# ---- option 3: browser companion ---------------------------------------------
+
+def _companion_item(pk: int, host: str = "scontent-syd2-1.cdninstagram.com") -> dict:
+    return {
+        "pk": pk, "taken_at": 1764720000, "media_type": 1, "product_type": "story",
+        "image_versions2": {"candidates": [{"url": f"https://{host}/v/{pk}.jpg",
+                                            "width": 1080, "height": 1920}]},
+        "user": {"username": "carol"},
+    }
+
+
+def _wait_for_job(job_id: int) -> Job:
+    import time
+    for _ in range(100):
+        with session_scope() as s:
+            job = s.get(Job, job_id)
+            if job.status not in ("queued", "running"):
+                s.expunge(job)
+                return job
+        time.sleep(0.05)
+    raise AssertionError("job did not finish")
+
+
+def test_companion_userscript_and_ingest():
+    with _client() as client:
+        script = client.get("/api/companion/gramglean.user.js")
+        assert script.status_code == 200
+        assert "// @connect      testserver" in script.text
+        assert 'const SERVER = "http://testserver";' in script.text
+        token = script.text.split('const TOKEN = "')[1].split('"')[0]
+        assert len(token) > 20 and "__TOKEN__" not in script.text
+
+        body = {"page_url": "https://www.instagram.com/stories/carol/9101/?r=1",
+                "items": [_companion_item(9101), _companion_item(9102)]}
+        assert client.post("/api/companion/ingest", json=body).status_code == 401
+        assert client.post("/api/companion/ingest", json=body,
+                           headers={"X-Gramglean-Token": "wrong"}).status_code == 401
+
+        calls = len(_REQUESTS)
+        r = client.post("/api/companion/ingest", json=body,
+                        headers={"X-Gramglean-Token": token})
+        assert r.status_code == 201 and r.json()["items"] == 2
+        job = _wait_for_job(r.json()["job_id"])
+        assert (job.downloaded, job.failed, job.cookie_used) == (2, 0, None)
+        assert len(_REQUESTS) == calls  # not a single call to Instagram's API
+
+        # The server only ever downloads from Instagram's CDNs.
+        evil = dict(body, items=[_companion_item(9103, host="192.168.1.1")])
+        r = client.post("/api/companion/ingest", json=evil, headers={"X-Gramglean-Token": token})
+        assert r.status_code == 400 and "log file" in r.json()["detail"]
+        # And only for story pages.
+        post = dict(body, page_url="https://www.instagram.com/p/DcZ7gGEkiM8/")
+        r = client.post("/api/companion/ingest", json=post, headers={"X-Gramglean-Token": token})
+        assert r.status_code == 400
+
+    with session_scope() as s:
+        media = {m.shortcode for m in s.exec(select(Media)).all()}
+        from app.db.models import LinkPayload
+        assert not s.exec(select(LinkPayload)).all()  # payload consumed and removed
+    assert {"story_9101", "story_9102"} <= media
+    assert (config.DOWNLOAD_DIR / "carol").is_dir()

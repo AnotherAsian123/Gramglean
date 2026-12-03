@@ -86,3 +86,19 @@ class CookieFile(SQLModel, table=True):
 class Setting(SQLModel, table=True):
     key: str = Field(primary_key=True)
     value: str
+
+
+class InstagramUser(SQLModel, table=True):
+    """username -> numeric user id cache. Ids never change, so each account
+    is looked up from Instagram once, ever (lookups are the calls most likely
+    to be rate-limited)."""
+    username: str = Field(primary_key=True)  # lower-case
+    user_id: str
+    resolved_at: datetime = Field(default_factory=utcnow)
+
+
+class LinkPayload(SQLModel, table=True):
+    """Media JSON handed over by the browser companion. The runner uses it
+    instead of fetching from Instagram, then deletes the row."""
+    link_id: int = Field(primary_key=True, foreign_key="link.id")
+    data: str  # JSON list of raw Instagram story items

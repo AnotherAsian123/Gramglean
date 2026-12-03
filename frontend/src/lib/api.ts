@@ -60,6 +60,14 @@ export interface CookieFile {
   last_error: string | null;
 }
 
+export interface CookieCheck {
+  status: "ok" | "invalid" | "rate_limited" | "error";
+  summary: string;
+  account: string | null;
+  notes: string[];
+  cookie: CookieFile;
+}
+
 export interface Settings {
   rate_limit_min: number;
   rate_limit_max: number;
@@ -197,6 +205,11 @@ export const api = {
       headers: JSON_HEADERS,
       body: JSON.stringify(patch),
     }),
+
+  checkCookie: (id: number) =>
+    request<CookieCheck>(`/api/cookies/${id}/check`, { method: "POST" }),
+
+  companionScriptUrl: "/api/companion/gramglean.user.js",
 
   deleteCookie: (id: number) =>
     request<{ ok: boolean }>(`/api/cookies/${id}`, { method: "DELETE" }),

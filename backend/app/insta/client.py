@@ -35,6 +35,7 @@ from typing import Any, Optional
 import httpx
 
 from ..core import config
+from . import userids
 from .urls import StoryTarget, pk_from_shortcode, story_target
 
 
@@ -87,6 +88,28 @@ class PostInfo:
     source_url: Optional[str] = None  # defaults to the /p/<shortcode>/ page
 
 
+# Full browser-parity navigation headers: Instagram only server-renders the
+# media payload into a page when the request looks like a real navigation
+# (verified: without Sec-Fetch-*/sec-ch-ua the response is an empty app shell
+# with no carousel data).
+_NAV_HEADERS = {
+    "Accept": (
+        "text/html,application/xhtml+xml,application/xml;q=0.9,"
+        "image/avif,image/webp,image/apng,*/*;q=0.8"
+    ),
+    "Sec-Fetch-Site": "none",
+    "Sec-Fetch-Mode": "navigate",
+    "Sec-Fetch-Dest": "document",
+    "Sec-Fetch-User": "?1",
+    "Upgrade-Insecure-Requests": "1",
+}
+# Headers a browser only attaches to background API calls; stripped from the
+# occasional page load a cookie client makes.
+_XHR_ONLY = (
+    "X-IG-App-ID", "X-ASBD-ID", "X-IG-WWW-Claim", "X-Requested-With", "X-CSRFToken",
+)
+
+
 def build_http_client(cookies: Optional[dict[str, str]] = None) -> httpx.Client:
     headers = {
         "User-Agent": config.USER_AGENT,
@@ -112,27 +135,31 @@ def build_http_client(cookies: Optional[dict[str, str]] = None) -> httpx.Client:
         if "csrftoken" in cookies:
             headers["X-CSRFToken"] = cookies["csrftoken"]
     else:
-        # Full browser-parity navigation headers: Instagram only
-        # server-renders the media payload into the page when the request
-        # looks like a real navigation (verified: without Sec-Fetch-*/sec-ch-ua
-        # the response is an empty app shell with no carousel data).
-        headers.update({
-            "Accept": (
-                "text/html,application/xhtml+xml,application/xml;q=0.9,"
-                "image/avif,image/webp,image/apng,*/*;q=0.8"
-            ),
-            "Sec-Fetch-Site": "none",
-            "Sec-Fetch-Mode": "navigate",
-            "Sec-Fetch-Dest": "document",
-            "Sec-Fetch-User": "?1",
-            "Upgrade-Insecure-Requests": "1",
-        })
-    return httpx.Client(
+        headers.update(_NAV_HEADERS)
+    client = httpx.Client(
         headers=headers,
         cookies=cookies or {},
         timeout=config.REQUEST_TIMEOUT,
         follow_redirects=True,
     )
+    if cookies:
+        # Like the web app: echo back the session claim Instagram hands out
+        # (x-ig-set-www-claim) on every later API call.
+        def _track_claim(resp: httpx.Response) -> None:
+            claim = resp.headers.get("x-ig-set-www-claim")
+            if claim:
+                client.headers["X-IG-WWW-Claim"] = claim
+
+        client.event_hooks["response"] = [_track_claim]
+    return client
+
+
+def _get_page(client: httpx.Client, url: str) -> httpx.Response:
+    """GET an HTML page as a browser navigation, even on a cookie client."""
+    request = client.build_request("GET", url, headers=_NAV_HEADERS)
+    for name in _XHR_ONLY:
+        request.headers.pop(name, None)
+    return client.send(request, follow_redirects=True)
 
 
 def fetch(client: httpx.Client, key: str, authenticated: bool) -> list[PostInfo]:
@@ -212,17 +239,60 @@ def _fetch_stories(client: httpx.Client, target: StoryTarget) -> list[PostInfo]:
 
 
 def _user_id(client: httpx.Client, username: str) -> str:
+    """Resolve a username to its numeric id: cache, then search, then the
+    profile page — the order gallery-dl uses. `web_profile_info` is avoided:
+    it is the most heavily rate-limited lookup."""
+    cached = userids.get(username)
+    if cached:
+        return cached
+    refusals: list[FetchError] = []
+    for strategy in (_user_id_via_search, _user_id_via_profile_page):
+        try:
+            user_id = strategy(client, username)
+        except (RateLimited, LoginRequired) as exc:
+            refusals.append(exc)  # try the next lookup before giving up
+            continue
+        if user_id:
+            userids.put(username, user_id)
+            return user_id
+    # Surface a refusal (so the runner can back off / rotate cookies) over a
+    # plain miss; rate limits first, since they are the actionable ones.
+    for kind in (RateLimited, LoginRequired):
+        for exc in refusals:
+            if isinstance(exc, kind):
+                raise exc
+    raise PostUnavailable(f"Instagram user @{username} not found (search and profile page)")
+
+
+def _user_id_via_search(client: httpx.Client, username: str) -> Optional[str]:
     resp = client.get(
-        "https://www.instagram.com/api/v1/users/web_profile_info/",
-        params={"username": username},
-        headers=_xhr_headers(f"https://www.instagram.com/{username}/"),
+        "https://www.instagram.com/web/search/topsearch/",
+        params={"query": username},
+        headers=_xhr_headers("https://www.instagram.com/"),
     )
     _raise_for_status(resp)
     try:
-        user_id = resp.json()["data"]["user"]["id"]
-    except (ValueError, KeyError, TypeError) as exc:
-        raise PostUnavailable(f"Instagram user @{username} not found") from exc
-    return str(user_id)
+        users = resp.json().get("users") or []
+    except ValueError:
+        return None
+    for entry in users:
+        user = entry.get("user") or {}
+        if str(user.get("username", "")).lower() == username.lower():
+            user_id = user.get("pk") or user.get("pk_id") or user.get("id")
+            return str(user_id) if user_id else None
+    return None
+
+
+_PROFILE_ID_RE = re.compile(r'"profile_id":"(\d+)"|"page_id":"profilePage_(\d+)"')
+
+
+def _user_id_via_profile_page(client: httpx.Client, username: str) -> Optional[str]:
+    resp = _get_page(client, f"https://www.instagram.com/{username}/")
+    _raise_for_status(resp)
+    if "/accounts/login" in str(resp.url):
+        raise LoginRequired(f"Profile page for @{username} redirected to login", resp)
+    match = _PROFILE_ID_RE.search(resp.text)
+    return (match.group(1) or match.group(2)) if match else None
 
 
 def _normalise_story(item: dict, reel_user: Optional[str], referer: str) -> PostInfo:
@@ -244,6 +314,52 @@ def _normalise_story(item: dict, reel_user: Optional[str], referer: str) -> Post
             f"https://www.instagram.com/stories/{username}/{pk}/" if username else referer
         ),
     )
+
+
+# --- browser companion: story items captured in the user's browser ---------
+
+# Media may only be downloaded from Instagram's own CDNs: the companion
+# endpoint must never make the server fetch an arbitrary URL.
+_CDN_SUFFIXES = (".cdninstagram.com", ".fbcdn.net")
+
+
+def infos_from_raw_items(items: list, fallback_username: Optional[str] = None) -> list[PostInfo]:
+    """Normalise raw story items (as Instagram's web app received them)."""
+    if not isinstance(items, list) or not items:
+        raise PostUnavailable("No story items were sent")
+    infos = []
+    for raw in items:
+        if not isinstance(raw, dict):
+            raise FetchError("Story item is not an object")
+        info = _normalise_story(raw, fallback_username, "https://www.instagram.com/")
+        for item in info.items:
+            host = (httpx.URL(item.url).host or "").lower()
+            if httpx.URL(item.url).scheme != "https" or not host.endswith(_CDN_SUFFIXES):
+                raise FetchError(f"Refusing non-Instagram media URL host {host!r}")
+        infos.append(info)
+    return infos
+
+
+# --- cookie check ------------------------------------------------------------
+
+def session_username(client: httpx.Client, user_id: str) -> str:
+    """One lightweight authenticated call: which account is this session?
+    Raises LoginRequired/RateLimited/FetchError like any other call."""
+    resp = client.get(
+        f"https://www.instagram.com/api/v1/users/{user_id}/info/",
+        headers=_xhr_headers("https://www.instagram.com/"),
+    )
+    _raise_for_status(resp)
+    try:
+        payload = resp.json()
+    except ValueError as exc:
+        raise FetchError("Account check returned non-JSON", resp) from exc
+    if payload.get("require_login"):
+        raise LoginRequired("Instagram answered require_login for this session", resp)
+    username = (payload.get("user") or {}).get("username")
+    if not username:
+        raise FetchError("Account check returned no username", resp)
+    return username
 
 
 # --- anonymous: embedded JSON in the post page ----------------------------

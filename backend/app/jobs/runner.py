@@ -28,13 +28,18 @@ from ..core.logging_setup import (
 )
 from ..core.settings_service import EffectiveSettings
 from ..db.database import session_scope
-from ..db.models import Job, Link, Media, utcnow
+from ..db.models import Job, Link, LinkPayload, Media, utcnow
 from ..insta import client as ig
 from ..insta import cookies as cookiestore
 from ..insta.urls import story_target
 from .broker import broker
 from .errors import summarise_error, write_failure_detail
 from .metadata import embed_exif, metadata_payload
+
+# On a 429, wait this long (or Instagram's Retry-After, capped) and retry the
+# same link once with the same cookie before giving up on that cookie.
+RATE_LIMIT_RETRY_WAIT = 60.0
+RATE_LIMIT_RETRY_CAP = 300.0
 
 _IMAGE_EXTS = {".jpg", ".jpeg", ".png", ".webp", ".heic"}
 _VIDEO_EXTS = {".mp4", ".mov", ".webm"}
@@ -119,17 +124,60 @@ class JobRunner:
         last_cookie_error: Optional[ig.FetchError] = None
         cookie = cookiestore.next_cookie(tried_cookies)
         http = self._build_client(cookie)
+        went_online = False
         try:
-            for i, link in enumerate(links):
+            for link in links:
                 self._check_cancel()
-                if i > 0:
+                payload = self._take_payload(link.id)
+                if payload is not None:
+                    # Browser companion: the media JSON came with the link, so
+                    # nothing is fetched from Instagram (and no delay needed).
+                    self._set_link(link.id, status="fetching")
+                    try:
+                        infos = ig.infos_from_raw_items(payload)
+                    except ig.FetchError as exc:
+                        self._fail_link(link, exc)
+                        continue
+                    new_items = self._plan_downloads(link, infos)
+                    tasks.extend(new_items)
+                    self._log.info(
+                        "Received %s from the browser companion: %d item(s), %d new",
+                        link.shortcode, len(infos), len(new_items),
+                    )
+                    continue
+                if went_online:
                     self._sleep_rate_limit()
+                went_online = True
                 self._set_link(link.id, status="fetching")
+                retried_429 = False
                 while True:
                     try:
                         infos = ig.fetch(http, link.shortcode, authenticated=cookie is not None)
                         break
                     except (ig.RateLimited, ig.LoginRequired) as exc:
+                        if (
+                            cookie is not None
+                            and isinstance(exc, ig.RateLimited)
+                            and not retried_429
+                        ):
+                            retried_429 = True
+                            wait = self._retry_wait(exc)
+                            self._log.warning(
+                                "Instagram asked us to slow down (%s); waiting %ds, "
+                                "then retrying once with cookie '%s'",
+                                exc, wait, cookie.original_name,
+                            )
+                            write_failure_detail(
+                                self._err,
+                                job_id=self.job_id,
+                                context=(
+                                    f"rate-limited fetching {link.shortcode} with cookie "
+                                    f"'{cookie.original_name}'; retrying once in {wait}s"
+                                ),
+                                exc=exc,
+                            )
+                            self._sleep(wait)
+                            continue
                         if cookie is not None:
                             status = "rate_limited" if isinstance(exc, ig.RateLimited) else "invalid"
                             cookiestore.mark_status(cookie.id, status, str(exc))
@@ -183,7 +231,7 @@ class JobRunner:
                 )
         finally:
             http.close()
-        if cookie is not None:
+        if cookie is not None and went_online:
             cookiestore.mark_used(cookie.id)
             self._update_job(cookie_used=cookie.original_name)
         return tasks
@@ -486,11 +534,40 @@ class JobRunner:
         hi = self.settings.rate_limit_max
         lo = self.settings.rate_limit_min
         if hi > 0:
-            delay = random.uniform(lo, hi)
-            for _ in range(int(delay * 10)):
-                if self._cancel.is_set():
-                    raise Cancelled()
-                time.sleep(0.1)
+            self._sleep(random.uniform(lo, hi))
+
+    def _sleep(self, seconds: float) -> None:
+        """Sleep in small steps so cancelling a job stays responsive."""
+        for _ in range(int(seconds * 10)):
+            if self._cancel.is_set():
+                raise Cancelled()
+            time.sleep(0.1)
+
+    @staticmethod
+    def _retry_wait(exc: ig.FetchError) -> int:
+        wait = RATE_LIMIT_RETRY_WAIT
+        response = getattr(exc, "response", None)
+        if response is not None:
+            try:
+                wait = float(response.headers.get("retry-after", wait))
+            except ValueError:
+                pass
+        return int(max(0.0, min(wait, RATE_LIMIT_RETRY_CAP)))
+
+    def _take_payload(self, link_id: int) -> Optional[list]:
+        """Pop the browser-companion payload for a link, if it has one."""
+        import json
+
+        with session_scope() as session:
+            row = session.get(LinkPayload, link_id)
+            if row is None:
+                return None
+            data = row.data
+            session.delete(row)  # one-shot: keep the database lean
+        try:
+            return json.loads(data)
+        except ValueError:
+            return []
 
     def _check_cancel(self) -> None:
         if self._cancel.is_set():

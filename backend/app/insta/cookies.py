@@ -34,6 +34,28 @@ def parse_cookies_txt(data: bytes) -> dict[str, str]:
     return jar
 
 
+def cookie_expiries(data: bytes) -> dict[str, int]:
+    """{name: expiry unix time} for instagram.com cookies (0 = session-only)."""
+    expiries: dict[str, int] = {}
+    for line in data.decode("utf-8", errors="replace").splitlines():
+        line = line.strip()
+        if line.startswith("#HttpOnly_"):
+            line = line[len("#HttpOnly_"):]
+        elif not line or line.startswith("#"):
+            continue
+        parts = line.split("\t")
+        if len(parts) >= 7 and "instagram.com" in parts[0]:
+            try:
+                expiries[parts[5]] = int(float(parts[4]))
+            except ValueError:
+                expiries[parts[5]] = 0
+    return expiries
+
+
+def read_cookie_file(cookie: CookieFile) -> bytes:
+    return crypto.decrypt((config.COOKIES_DIR / cookie.filename).read_bytes())
+
+
 def load_cookie_jar(cookie: CookieFile) -> dict[str, str]:
     path = config.COOKIES_DIR / cookie.filename
     raw = crypto.decrypt(path.read_bytes())

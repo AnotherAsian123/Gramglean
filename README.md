@@ -114,9 +114,13 @@ least one cookies.txt uploaded (see below).
 | `instagram.com/stories/highlights/<id>/` | the whole highlight |
 | `instagram.com/s/<code>` (app share link) | the highlight (or the one item, if the link names it) |
 
-A username-only link is resolved to the account's numeric id
-(`/api/v1/users/web_profile_info/`), then its reel is read from
-`/api/v1/feed/reels_media/`. Each story item is archived as
+A username-only link is resolved to the account's numeric id — via
+Instagram's search, falling back to the profile page (the heavily
+rate-limited `web_profile_info` endpoint is avoided) — and the id is cached
+forever, so each account is looked up once. Its reel is then read from
+`/api/v1/feed/reels_media/`. If Instagram answers HTTP 429, Gramglean waits
+(its `Retry-After`, or 60 s) and retries once before setting that cookie
+aside. Each story item is archived as
 `<username>/<date>_story_<id>.jpg|.mp4`, keyed by its own id — so re-pasting a
 `stories/<username>/` link later only fetches stories you don't already have.
 Stories expire after 24 hours, and a private account's stories are only
@@ -132,6 +136,33 @@ visible if the cookie's account follows it; both cases show
 3. Export cookies for `instagram.com` (Netscape format).
 4. In the app: **Settings → Upload cookies.txt**. Add more than one (from
    different accounts) to enable rotation.
+5. Press **Check** next to the cookie. It reads the file (is `sessionid`
+   there, has it expired?) and makes one request as that session, reporting
+   *Logged in as @…*, *rejected* (logged out/revoked — export a fresh one)
+   or *rate-limited* (the cookie may still be fine; try later).
+
+Export with a browser extension rather than `yt-dlp --cookies-from-browser`
+on Chrome/Edge: Chrome's app-bound cookie encryption stops external tools
+from reading its cookie store. Logging out of Instagram in the browser you
+exported from kills the exported session too.
+
+---
+
+## Browser companion (fallback for stories)
+
+When Instagram rate-limits the server, let your own browser do the asking.
+**Settings → Install userscript** (needs the Tampermonkey or Violentmonkey
+extension) adds a **⬇ Gramglean** button to Instagram story and highlight
+pages. Pressing it sends the story items Instagram already loaded for you —
+or, if none were captured yet, makes one request from your logged-in tab —
+to Gramglean, which downloads them from Instagram's CDN. The server makes
+no Instagram API calls for these, so there is nothing to rate-limit.
+
+- The script is pre-filled with this server's address and a token;
+  reinstall it if the address changes. The token stops other websites from
+  posting to Gramglean through your browser; it is not a password.
+- Only Instagram CDN URLs are accepted, and only the fields Gramglean needs
+  leave the browser.
 
 ---
 
