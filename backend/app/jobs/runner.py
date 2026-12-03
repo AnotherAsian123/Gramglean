@@ -31,6 +31,7 @@ from ..db.database import session_scope
 from ..db.models import Job, Link, Media, utcnow
 from ..insta import client as ig
 from ..insta import cookies as cookiestore
+from ..insta.urls import story_target
 from .broker import broker
 from .errors import summarise_error, write_failure_detail
 from .metadata import embed_exif, metadata_payload
@@ -115,6 +116,7 @@ class JobRunner:
         """Resolve every link to concrete download tasks, rotating cookies."""
         tasks: list[dict] = []
         tried_cookies: set[int] = set()
+        last_cookie_error: Optional[ig.FetchError] = None
         cookie = cookiestore.next_cookie(tried_cookies)
         http = self._build_client(cookie)
         try:
@@ -132,8 +134,19 @@ class JobRunner:
                             status = "rate_limited" if isinstance(exc, ig.RateLimited) else "invalid"
                             cookiestore.mark_status(cookie.id, status, str(exc))
                             self._log.warning(
-                                "Cookie '%s' %s; rotating", cookie.original_name, status
+                                "Cookie '%s' %s (%s); rotating",
+                                cookie.original_name, status, exc,
                             )
+                            write_failure_detail(
+                                self._err,
+                                job_id=self.job_id,
+                                context=(
+                                    f"cookie '{cookie.original_name}' {status} while "
+                                    f"fetching {link.shortcode}; rotating"
+                                ),
+                                exc=exc,
+                            )
+                            last_cookie_error = exc
                             tried_cookies.add(cookie.id)
                             cookie = cookiestore.next_cookie(tried_cookies)
                             http.close()
@@ -141,7 +154,11 @@ class JobRunner:
                             if cookie is None:
                                 self._log.info("No cookies left; continuing anonymously")
                             continue
-                        # Anonymous and still refused: this link fails.
+                        # Anonymous and still refused: this link fails. Stories
+                        # never work anonymously, so report why the cookies
+                        # dropped out rather than "no cookie available".
+                        if last_cookie_error is not None and story_target(link.shortcode):
+                            exc = last_cookie_error
                         self._fail_link(link, exc)
                         infos = None
                         break

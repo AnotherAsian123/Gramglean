@@ -39,7 +39,15 @@ from .urls import StoryTarget, pk_from_shortcode, story_target
 
 
 class FetchError(Exception):
-    """Base: unexpected failure talking to Instagram."""
+    """Base: unexpected failure talking to Instagram.
+
+    `response` (when set) is the offending reply; write_failure_detail logs
+    its URL and body so the UI message can stay short.
+    """
+
+    def __init__(self, message: str, response: Optional[httpx.Response] = None):
+        super().__init__(message)
+        self.response = response
 
 
 class RateLimited(FetchError):
@@ -80,30 +88,45 @@ class PostInfo:
 
 
 def build_http_client(cookies: Optional[dict[str, str]] = None) -> httpx.Client:
-    # Full browser-parity headers: Instagram only server-renders the media
-    # payload into the page when the request looks like a real navigation
-    # (verified: without Sec-Fetch-*/sec-ch-ua the response is an empty app
-    # shell with no carousel data).
     headers = {
         "User-Agent": config.USER_AGENT,
-        "Accept": (
-            "text/html,application/xhtml+xml,application/xml;q=0.9,"
-            "image/avif,image/webp,image/apng,*/*;q=0.8"
-        ),
         "Accept-Language": "en-US,en;q=0.9",
-        "Sec-Fetch-Site": "none",
-        "Sec-Fetch-Mode": "navigate",
-        "Sec-Fetch-Dest": "document",
-        "Sec-Fetch-User": "?1",
-        "Upgrade-Insecure-Requests": "1",
         "sec-ch-ua": '"Google Chrome";v="131", "Chromium";v="131", "Not_A Brand";v="24"',
         "sec-ch-ua-mobile": "?0",
         "sec-ch-ua-platform": '"Windows"',
     }
     if cookies:
-        headers["X-IG-App-ID"] = config.IG_APP_ID
+        # A cookie client only ever calls the private API, so it sends what
+        # Instagram's own web app sends on those background (XHR) requests —
+        # never page-navigation headers, which no browser attaches to them.
+        headers.update({
+            "Accept": "*/*",
+            "Sec-Fetch-Site": "same-origin",
+            "Sec-Fetch-Mode": "cors",
+            "Sec-Fetch-Dest": "empty",
+            "X-IG-App-ID": config.IG_APP_ID,
+            "X-ASBD-ID": "129477",
+            "X-IG-WWW-Claim": "0",
+            "X-Requested-With": "XMLHttpRequest",
+        })
         if "csrftoken" in cookies:
             headers["X-CSRFToken"] = cookies["csrftoken"]
+    else:
+        # Full browser-parity navigation headers: Instagram only
+        # server-renders the media payload into the page when the request
+        # looks like a real navigation (verified: without Sec-Fetch-*/sec-ch-ua
+        # the response is an empty app shell with no carousel data).
+        headers.update({
+            "Accept": (
+                "text/html,application/xhtml+xml,application/xml;q=0.9,"
+                "image/avif,image/webp,image/apng,*/*;q=0.8"
+            ),
+            "Sec-Fetch-Site": "none",
+            "Sec-Fetch-Mode": "navigate",
+            "Sec-Fetch-Dest": "document",
+            "Sec-Fetch-User": "?1",
+            "Upgrade-Insecure-Requests": "1",
+        })
     return httpx.Client(
         headers=headers,
         cookies=cookies or {},
@@ -130,16 +153,10 @@ def fetch(client: httpx.Client, key: str, authenticated: bool) -> list[PostInfo]
     return [_fetch_via_embed(client, key)]
 
 
-# XHR-style headers for API calls (the client defaults describe a top-level
-# navigation, which these are not).
+# Per-request headers for API calls (the cookie client already carries the
+# XHR-style defaults; see build_http_client).
 def _xhr_headers(referer: str) -> dict[str, str]:
-    return {
-        "Accept": "*/*",
-        "Referer": referer,
-        "Sec-Fetch-Site": "same-origin",
-        "Sec-Fetch-Mode": "cors",
-        "Sec-Fetch-Dest": "empty",
-    }
+    return {"Referer": referer}
 
 
 # --- authenticated: private web API ---------------------------------------
@@ -337,17 +354,22 @@ def _best(candidates: list[dict]) -> Optional[dict]:
 
 
 def _raise_for_status(resp: httpx.Response) -> None:
+    # Name the endpoint in every message (no secrets: cookies travel in
+    # headers); the full response body is logged from exc.response.
+    where = resp.request.url.path
     if resp.status_code == 429:
-        raise RateLimited("Instagram returned HTTP 429 (rate limited)")
+        raise RateLimited(f"Instagram returned HTTP 429 (rate limited) on {where}", resp)
     if resp.status_code in (401, 403):
-        raise LoginRequired(f"Instagram returned HTTP {resp.status_code}")
+        raise LoginRequired(f"Instagram returned HTTP {resp.status_code} on {where}", resp)
     if resp.status_code == 404:
-        raise PostUnavailable("Instagram returned HTTP 404 (post removed?)")
+        raise PostUnavailable(f"Instagram returned HTTP 404 on {where} (removed?)", resp)
     if resp.status_code == 400:
         body = resp.text[:200].lower()
         if "login_required" in body or "checkpoint" in body or "challenge" in body:
-            raise LoginRequired("Instagram session rejected (login required/challenge)")
-        raise FetchError(f"Instagram returned HTTP 400: {resp.text[:200]}")
+            raise LoginRequired(
+                f"Instagram session rejected (login required/challenge) on {where}", resp
+            )
+        raise FetchError(f"Instagram returned HTTP 400 on {where}: {resp.text[:200]}", resp)
     if resp.status_code >= 500:
-        raise FetchError(f"Instagram server error HTTP {resp.status_code}")
+        raise FetchError(f"Instagram server error HTTP {resp.status_code} on {where}", resp)
     resp.raise_for_status()

@@ -98,8 +98,13 @@ def _story_item(pk: int, video: bool = False) -> dict:
     return item
 
 
+_API_REQUESTS: list[httpx.Request] = []
+
+
 def _instagram(request: httpx.Request) -> httpx.Response:
     url = request.url
+    if url.path.startswith("/api/"):
+        _API_REQUESTS.append(request)
     if url.host == "cdn.test":
         return httpx.Response(200, content=_JPEG if url.path.endswith(".jpg") else b"\x00mp4")
     if url.path == "/api/v1/users/web_profile_info/":
@@ -108,6 +113,11 @@ def _instagram(request: httpx.Request) -> httpx.Response:
         name = url.params["username"]
         if name == "ghost":
             return httpx.Response(404)
+        if name == "busy":
+            return httpx.Response(429, json={
+                "message": "Please wait a few minutes before you try again.",
+                "require_login": True, "status": "fail",
+            })
         return httpx.Response(200, json={"data": {"user": {"id": {"alice": "111", "quiet": "222"}[name]}}})
     if url.path == "/api/v1/feed/reels_media/":
         reel_id = url.params["reel_ids"]
@@ -217,3 +227,27 @@ def test_unknown_user_fails_cleanly():
     job_id = _run(["story:ghost"])
     link = _links(job_id)["story:ghost"]
     assert link.status == "failed" and "unavailable" in link.error
+
+
+def test_rate_limited_story_reports_the_real_cause():
+    job_id = _run(["story:busy"])
+    link = _links(job_id)["story:busy"]
+    # Not "needs a valid login": the cookie was rate-limited, say so.
+    assert link.status == "failed" and "rate-limited" in link.error
+
+    detail = (config.LOGS_DIR / "failed_downloads.log").read_text()
+    assert "cookie 'test.txt' rate_limited while fetching story:busy; rotating" in detail
+    assert "url: https://www.instagram.com/api/v1/users/web_profile_info/?username=busy" in detail
+    assert "http_status: 429" in detail
+    assert "Please wait a few minutes" in detail  # Instagram's own explanation
+
+
+def test_api_calls_send_xhr_headers_not_navigation_headers():
+    api = [r for r in _API_REQUESTS if r.headers.get("cookie")]
+    assert api, "expected authenticated API calls in earlier tests"
+    for request in api:
+        assert request.headers["X-Requested-With"] == "XMLHttpRequest"
+        assert request.headers["X-IG-App-ID"] == "936619743392459"
+        assert request.headers["Sec-Fetch-Mode"] == "cors"
+        assert "Upgrade-Insecure-Requests" not in request.headers
+        assert "Sec-Fetch-User" not in request.headers
