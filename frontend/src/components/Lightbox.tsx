@@ -1,5 +1,5 @@
 import { useEffect } from "react";
-import { motion } from "framer-motion";
+import { motion, useAnimationControls, useIsPresent } from "framer-motion";
 import { ChevronLeft, ChevronRight, Download, X } from "lucide-react";
 import { api } from "../lib/api";
 import type { Media } from "../lib/api";
@@ -16,8 +16,20 @@ export default function Lightbox({ items, index, onClose, onNavigate }: Lightbox
   const media = items[index];
   const canPrev = index > 0;
   const canNext = index < items.length - 1;
+  // False from the moment closing starts (the fade-out keeps this mounted).
+  const isPresent = useIsPresent();
+  const imageControls = useAnimationControls();
+
+  // Replay the pop-in on each new item without re-keying the motion element:
+  // re-keying a motion child inside AnimatePresence left the closed viewer
+  // mounted (invisible, still catching every click, page scroll locked).
+  useEffect(() => {
+    imageControls.set({ opacity: 0.3, scale: 0.97, x: 0 });
+    void imageControls.start({ opacity: 1, scale: 1 });
+  }, [media.id, imageControls]);
 
   useEffect(() => {
+    if (!isPresent) return;
     const onKey = (event: KeyboardEvent) => {
       if (event.key === "Escape") onClose();
       else if (event.key === "ArrowLeft" && canPrev) onNavigate(index - 1);
@@ -25,15 +37,17 @@ export default function Lightbox({ items, index, onClose, onNavigate }: Lightbox
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [index, canPrev, canNext, onClose, onNavigate]);
+  }, [isPresent, index, canPrev, canNext, onClose, onNavigate]);
 
+  // Lock page scroll while open; unlock as soon as closing starts.
   useEffect(() => {
+    if (!isPresent) return;
     const previous = document.body.style.overflow;
     document.body.style.overflow = "hidden";
     return () => {
       document.body.style.overflow = previous;
     };
-  }, []);
+  }, [isPresent]);
 
   const fileUrl = api.mediaFileUrl(media.id);
   const alt = media.caption
@@ -50,6 +64,7 @@ export default function Lightbox({ items, index, onClose, onNavigate }: Lightbox
       exit={{ opacity: 0 }}
       transition={{ duration: 0.15 }}
       className="fixed inset-0 z-50 flex flex-col bg-carbon-950/95 backdrop-blur-sm"
+      style={{ pointerEvents: isPresent ? "auto" : "none" }}
       onClick={onClose}
     >
       {/* Top bar */}
@@ -102,9 +117,7 @@ export default function Lightbox({ items, index, onClose, onNavigate }: Lightbox
         )}
 
         <motion.div
-          key={media.id}
-          initial={{ opacity: 0.3, scale: 0.97 }}
-          animate={{ opacity: 1, scale: 1 }}
+          animate={imageControls}
           transition={{ type: "spring", stiffness: 320, damping: 30 }}
           drag="x"
           dragConstraints={{ left: 0, right: 0 }}
@@ -117,9 +130,16 @@ export default function Lightbox({ items, index, onClose, onNavigate }: Lightbox
           className="flex max-h-full max-w-full items-center justify-center"
         >
           {media.media_type === "video" ? (
-            <video src={fileUrl} controls playsInline className="max-h-[72vh] max-w-full rounded-lg" />
+            <video
+              key={media.id}
+              src={fileUrl}
+              controls
+              playsInline
+              className="max-h-[72vh] max-w-full rounded-lg"
+            />
           ) : (
             <img
+              key={media.id}
               src={fileUrl}
               alt={alt}
               draggable={false}
