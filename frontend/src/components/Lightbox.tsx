@@ -1,6 +1,6 @@
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 import { motion, useAnimationControls, useIsPresent } from "framer-motion";
-import { ChevronLeft, ChevronRight, Download, X } from "lucide-react";
+import { ChevronLeft, ChevronRight, Download, Loader2, Trash2, X } from "lucide-react";
 import { api } from "../lib/api";
 import type { Media } from "../lib/api";
 import { baseName, formatDateTime } from "../lib/format";
@@ -10,15 +10,43 @@ interface LightboxProps {
   index: number;
   onClose: () => void;
   onNavigate: (index: number) => void;
+  onDelete: (media: Media) => Promise<void>;
 }
 
-export default function Lightbox({ items, index, onClose, onNavigate }: LightboxProps) {
+export default function Lightbox({ items, index, onClose, onNavigate, onDelete }: LightboxProps) {
   const media = items[index];
   const canPrev = index > 0;
   const canNext = index < items.length - 1;
   // False from the moment closing starts (the fade-out keeps this mounted).
   const isPresent = useIsPresent();
   const imageControls = useAnimationControls();
+  // Delete takes two clicks: the first arms it for a few seconds.
+  const [confirming, setConfirming] = useState(false);
+  const [deleting, setDeleting] = useState(false);
+
+  useEffect(() => {
+    setConfirming(false);
+  }, [media.id]);
+
+  useEffect(() => {
+    if (!confirming) return;
+    const timer = window.setTimeout(() => setConfirming(false), 4000);
+    return () => window.clearTimeout(timer);
+  }, [confirming]);
+
+  const handleDelete = async () => {
+    if (!confirming) {
+      setConfirming(true);
+      return;
+    }
+    setDeleting(true);
+    try {
+      await onDelete(media);
+    } finally {
+      setDeleting(false);
+      setConfirming(false);
+    }
+  };
 
   // Replay the pop-in on each new item without re-keying the motion element:
   // re-keying a motion child inside AnimatePresence left the closed viewer
@@ -80,6 +108,25 @@ export default function Lightbox({ items, index, onClose, onNavigate }: Lightbox
           </span>
         </span>
         <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={() => void handleDelete()}
+            disabled={deleting}
+            aria-label={confirming ? "Confirm delete" : "Delete from disk"}
+            title={confirming ? "Click again to delete this file" : "Delete this file from disk"}
+            className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-sm transition-colors disabled:cursor-not-allowed disabled:opacity-60 ${
+              confirming
+                ? "border-mahogany-400 bg-mahogany-700 text-thistle-100 hover:bg-mahogany-600"
+                : "border-mauve-500/60 bg-carbon-700/80 text-thistle-200 hover:border-rose-400/70 hover:text-thistle-100"
+            }`}
+          >
+            {deleting ? (
+              <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
+            ) : (
+              <Trash2 className="h-4 w-4" aria-hidden="true" />
+            )}
+            {confirming ? "Confirm delete" : "Delete"}
+          </button>
           <a
             href={fileUrl}
             download={baseName(media.file_path)}

@@ -425,3 +425,46 @@ def test_spa_deep_links_fall_back_to_index(tmp_path):
         r = client.get(path)
         assert (r.status_code, "id=root" in r.text) == (200, True), path
     assert client.get("/app.js").text == "console.log(1)"  # real files still served
+
+
+# ---- gallery delete ------------------------------------------------------------
+
+def _media_row(shortcode: str, path: Path, media_type: str = "image") -> int:
+    with session_scope() as s:
+        row = Media(job_id=1, shortcode=shortcode, child_index=0, username="del",
+                    media_type=media_type, file_path=str(path))
+        s.add(row)
+        s.flush()
+        return row.id
+
+
+def test_delete_media_removes_file_sidecar_and_row():
+    folder = config.DOWNLOAD_DIR / "del"
+    folder.mkdir(parents=True, exist_ok=True)
+    video = folder / "20261217_DEL1.mp4"
+    video.write_bytes(b"\x00mp4")
+    sidecar = folder / "20261217_DEL1.mp4.json"
+    sidecar.write_text("{}")
+    gone = folder / "20261217_DEL2.jpg"  # already removed from disk by hand
+    outside = config.CONFIG_DIR / "not-a-download.jpg"
+    outside.write_bytes(_JPEG)
+
+    video_id = _media_row("DEL1", video, "video")
+    gone_id = _media_row("DEL2", gone)
+    outside_id = _media_row("DEL3", outside)
+
+    with _client() as client:
+        assert client.delete(f"/api/media/{video_id}").json() == {"ok": True}
+        assert not video.exists() and not sidecar.exists()
+        assert client.delete(f"/api/media/{video_id}").status_code == 404
+
+        assert client.delete(f"/api/media/{gone_id}").status_code == 200
+
+        r = client.delete(f"/api/media/{outside_id}")
+        assert r.status_code == 409 and "log file" in r.json()["detail"]
+        assert outside.exists()
+
+    with session_scope() as s:
+        assert s.get(Media, video_id) is None and s.get(Media, gone_id) is None
+        assert s.get(Media, outside_id) is not None
+    assert "Refusing to delete media" in (config.LOGS_DIR / "gramglean.log").read_text()

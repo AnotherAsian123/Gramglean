@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import logging
 import mimetypes
 import os
 from pathlib import Path
@@ -9,10 +10,13 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import FileResponse, Response, StreamingResponse
 from sqlmodel import Session, func, select
 
+from ..core import config
 from ..db.database import get_session
 from ..db.models import Media
+from ..jobs.errors import write_failure_detail
 
 router = APIRouter()
+log = logging.getLogger(__name__)
 
 
 @router.get("/media")
@@ -47,6 +51,36 @@ def list_usernames(session: Session = Depends(get_session)) -> list[dict]:
         .order_by(func.count().desc())
     ).all()
     return [{"username": u or "unknown", "count": c} for u, c in rows]
+
+
+@router.delete("/media/{media_id}")
+def delete_media(media_id: int, session: Session = Depends(get_session)) -> dict:
+    """Delete a downloaded item: its file, its .json sidecar (videos) and its
+    archive row. Re-pasting the post's link later downloads it again."""
+    row = session.get(Media, media_id)
+    if row is None:
+        raise HTTPException(status_code=404, detail="Media not found")
+    path = Path(row.file_path)
+    if not path.resolve().is_relative_to(config.DOWNLOAD_DIR.resolve()):
+        log.error("Refusing to delete media %d: %s is outside DOWNLOAD_DIR %s",
+                  media_id, path, config.DOWNLOAD_DIR)
+        raise HTTPException(status_code=409, detail=(
+            "This file isn't inside the downloads folder, so Gramglean won't delete "
+            "it. See the log file for full details."))
+    for target in (path, path.with_name(path.name + ".json")):
+        try:
+            target.unlink(missing_ok=True)
+        except OSError as exc:
+            write_failure_detail(log, job_id=0,
+                                 context=f"delete media {media_id}: {target}", exc=exc)
+            raise HTTPException(status_code=500, detail=(
+                "Couldn't delete the file — check the downloads folder's permissions. "
+                "See the log file for full details.")) from exc
+    session.delete(row)
+    session.commit()
+    log.info("Deleted media %d (%s child %d): %s",
+             media_id, row.shortcode, row.child_index, path)
+    return {"ok": True}
 
 
 _CHUNK = 64 * 1024

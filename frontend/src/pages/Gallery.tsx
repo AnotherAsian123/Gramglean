@@ -67,6 +67,32 @@ export default function Gallery() {
     [username, mediaType, toast],
   );
 
+  const deleteMedia = useCallback(
+    async (media: Media) => {
+      try {
+        await api.deleteMedia(media.id);
+      } catch (err) {
+        toast(errorMessage(err));
+        return;
+      }
+      const remaining = itemsRef.current.filter((m) => m.id !== media.id);
+      setItems(remaining);
+      setTotal((t) => Math.max(0, t - 1));
+      const owner = media.username ?? "unknown";
+      setUsernames((prev) =>
+        prev
+          .map((u) => (u.username === owner ? { ...u, count: u.count - 1 } : u))
+          .filter((u) => u.count > 0),
+      );
+      // Stay on the same position (now the next item); close when none are left.
+      setLightbox((i) =>
+        i === null || remaining.length === 0 ? null : Math.min(i, remaining.length - 1),
+      );
+      toast("Deleted from disk.", "success");
+    },
+    [toast],
+  );
+
   // Refetch from the start whenever a filter changes (fetchPage identity
   // changes with the filters).
   useEffect(() => {
@@ -166,6 +192,7 @@ export default function Gallery() {
             index={lightbox}
             onClose={() => setLightbox(null)}
             onNavigate={setLightbox}
+            onDelete={deleteMedia}
           />
         )}
       </AnimatePresence>

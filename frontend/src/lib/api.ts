@@ -189,6 +189,9 @@ export const api = {
 
   listUsernames: () => request<UsernameCount[]>("/api/media/usernames"),
 
+  deleteMedia: (id: number) =>
+    request<{ ok: boolean }>(`/api/media/${id}`, { method: "DELETE" }),
+
   mediaFileUrl: (id: number) => `/api/media/${id}/file`,
 
   listCookies: () => request<CookieFile[]>("/api/cookies"),
