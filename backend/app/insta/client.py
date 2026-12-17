@@ -234,7 +234,8 @@ def _fetch_stories(client: httpx.Client, target: StoryTarget) -> list[PostInfo]:
         what = f"story item {target.item_pk} of {label}" if target.item_pk else label
         raise NoActiveStories(f"No active stories found for {what}")
 
-    reel_user = ((reel or {}).get("user") or {}).get("username")
+    # The reel names its owner; a stories/<user>/ link names it too.
+    reel_user = _username_of(reel or {}) or (target.ident if target.kind == "user" else None)
     return [_normalise_story(item, reel_user, referer) for item in items]
 
 
@@ -300,7 +301,7 @@ def _normalise_story(item: dict, reel_user: Optional[str], referer: str) -> Post
     if not pk:
         raise PostUnavailable("Story item has no id")
     taken_at = item.get("taken_at")
-    username = (item.get("user") or {}).get("username") or reel_user
+    username = _username_of(item) or reel_user
     return PostInfo(
         shortcode=f"story_{pk}",
         username=username,
@@ -414,6 +415,21 @@ def _find_media_node(data: Any, shortcode: str) -> Optional[dict]:
 
 # --- normalisation --------------------------------------------------------
 
+def _username_of(node: dict) -> Optional[str]:
+    """Instagram names the account `user` in its API, `owner` in page data,
+    and also on the caption's author; take whichever is present."""
+    for key in ("user", "owner"):
+        name = (node.get(key) or {}).get("username")
+        if name:
+            return str(name)
+    caption = node.get("caption")
+    if isinstance(caption, dict):
+        name = (caption.get("user") or caption.get("owner") or {}).get("username")
+        if name:
+            return str(name)
+    return None
+
+
 def _normalise(item: dict, shortcode: str) -> PostInfo:
     caption = item.get("caption")
     if isinstance(caption, dict):
@@ -423,7 +439,7 @@ def _normalise(item: dict, shortcode: str) -> PostInfo:
         taken_at = datetime.fromtimestamp(taken_at, tz=timezone.utc).replace(tzinfo=None)
     else:
         taken_at = None
-    username = (item.get("user") or {}).get("username")
+    username = _username_of(item)
 
     children = item.get("carousel_media") or [item]
     items = [_normalise_child(child, idx) for idx, child in enumerate(children)]

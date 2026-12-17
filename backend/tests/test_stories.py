@@ -101,7 +101,7 @@ def _story_item(pk: int, video: bool = False) -> dict:
 
 
 _REQUESTS: list[httpx.Request] = []  # everything sent to Instagram
-_IDS = {"alice": "111", "quiet": "222"}
+_IDS = {"alice": "111", "quiet": "222", "noname": "444"}
 _SLOW_DOWN = {
     "message": "Please wait a few minutes before you try again.",
     "require_login": True, "status": "fail",
@@ -132,6 +132,14 @@ def _instagram(request: httpx.Request) -> httpx.Response:
         return httpx.Response(429, json=_SLOW_DOWN)
     if url.path == "/nosearch/":
         return httpx.Response(200, text='<html><script>{"profile_id":"333"}</script></html>')
+    if url.path.startswith("/api/v1/media/") and url.path.endswith("/info/"):
+        # Post by pk: the account is only under `owner` here, like page data.
+        return httpx.Response(200, json={"items": [{
+            "code": "FILLME1", "taken_at": 1764720000, "media_type": 1,
+            "owner": {"username": "poster"},
+            "image_versions2": {"candidates": [{"url": "https://cdn.test/fill.jpg",
+                                                "width": 1080, "height": 1080}]},
+        }]})
     if url.path.startswith("/api/v1/users/") and url.path.endswith("/info/"):
         user_id = url.path.split("/")[4]
         if not logged_in or user_id == "43":
@@ -144,6 +152,8 @@ def _instagram(request: httpx.Request) -> httpx.Response:
                 "user": {"username": "alice"},
                 "items": [_story_item(9001), _story_item(9002, video=True)],
             }}})
+        if reel_id == "444":  # reel and items carry no account name at all
+            return httpx.Response(200, json={"reels": {"444": {"items": [_story_item(9005)]}}})
         if reel_id == "333":
             return httpx.Response(200, json={"reels": {"333": {
                 "user": {"username": "nosearch"}, "items": [_story_item(9004)],
@@ -520,3 +530,91 @@ def test_media_list_keeps_a_carousel_together_in_order():
         items = client.get("/api/media?limit=3").json()["items"]
     assert [(m["shortcode"], m["child_index"]) for m in items] == [
         ("CAROUSEL", 0), ("CAROUSEL", 1), ("CAROUSEL", 2)]
+
+
+# ---- account names -------------------------------------------------------------
+
+def test_username_read_from_owner_and_caption():
+    from app.insta import client as ig
+    base = {"image_versions2": {"candidates": [{"url": "https://cdn.test/a.jpg", "width": 1, "height": 1}]}}
+    assert ig._normalise({**base, "owner": {"username": "owned"}}, "X1").username == "owned"
+    assert ig._normalise({**base, "caption": {"text": "hi", "user": {"username": "capt"}}}, "X2").username == "capt"
+    assert ig._normalise({**base, "user": {"username": "first"}, "owner": {"username": "second"}}, "X3").username == "first"
+
+
+@pytest.mark.parametrize("url,name", [
+    ("https://www.instagram.com/someone/p/DcZ7gGEkiM8/", "someone"),
+    ("instagram.com/some.one_2/reel/DcZ7gGEkiM8", "some.one_2"),
+    ("https://www.instagram.com/stories/storyteller/3512/", "storyteller"),
+    ("https://www.instagram.com/p/DcZ7gGEkiM8/", None),
+    ("https://www.instagram.com/stories/highlights/123/", None),
+    ("https://www.instagram.com/../p/X/", None),
+])
+def test_username_from_url(url, name):
+    from app.insta.urls import username_from_url
+    assert username_from_url(url) == name
+
+
+def test_story_without_owner_uses_the_link_username():
+    job_id = _run(["story:noname"])
+    assert _links(job_id)["story:noname"].status == "done"
+    with session_scope() as s:
+        row = s.exec(select(Media).where(Media.shortcode == "story_9005")).one()
+        assert row.username == "noname"
+        assert Path(row.file_path).parent == config.DOWNLOAD_DIR / "noname"
+
+
+def _nameless(shortcode: str, job_id: int, name: str = "x.jpg") -> int:
+    unknown = config.DOWNLOAD_DIR / "unknown"
+    unknown.mkdir(parents=True, exist_ok=True)
+    path = unknown / name
+    path.write_bytes(_JPEG)
+    with session_scope() as s:
+        row = Media(job_id=job_id, shortcode=shortcode, child_index=0, media_type="image",
+                    file_path=str(path))
+        s.add(row)
+        s.flush()
+        return row.id
+
+
+def test_startup_repair_names_items_from_their_links_and_moves_files():
+    from app.jobs import accounts
+    with session_scope() as s:
+        job = Job(link_count=2)
+        s.add(job)
+        s.flush()
+        s.add(Link(job_id=job.id, url="https://www.instagram.com/linkuser/p/REPAIR1/", shortcode="REPAIR1"))
+        s.add(Link(job_id=job.id, url="https://www.instagram.com/stories/storyowner/", shortcode="story:storyowner"))
+        job_id = job.id
+    post_id = _nameless("REPAIR1", job_id, "20261201_REPAIR1.jpg")
+    story_id = _nameless("story_77", job_id, "20261201_story_77.jpg")
+    orphan_id = _nameless("NOLINK1", job_id, "20261201_NOLINK1.jpg")
+
+    assert accounts.repair_from_links() == 2
+    with session_scope() as s:
+        post, story, orphan = s.get(Media, post_id), s.get(Media, story_id), s.get(Media, orphan_id)
+        assert (post.username, story.username, orphan.username) == ("linkuser", "storyowner", None)
+        assert Path(post.file_path) == config.DOWNLOAD_DIR / "linkuser" / "20261201_REPAIR1.jpg"
+        assert Path(post.file_path).exists() and Path(story.file_path).exists()
+        assert not (config.DOWNLOAD_DIR / "unknown" / "20261201_REPAIR1.jpg").exists()
+    assert accounts.repair_from_links() == 0  # idempotent
+
+
+def test_refetching_an_archived_post_fills_in_its_account():
+    row_id = _nameless("FILLME1", 1, "20261201_FILLME1.jpg")
+    job_id = _run(["FILLME1"])
+    assert _links(job_id)["FILLME1"].status == "skipped"  # nothing re-downloaded
+    with session_scope() as s:
+        row = s.get(Media, row_id)
+        assert row.username == "poster"
+        assert Path(row.file_path) == config.DOWNLOAD_DIR / "poster" / "20261201_FILLME1.jpg"
+
+
+def test_repair_endpoint_rechecks_posts_and_counts_lost_stories():
+    _nameless("ORPHAN2", 999, "20261201_ORPHAN2.jpg")
+    _nameless("story_88", 999, "20261201_story_88.jpg")
+    with _client() as client:
+        r = client.post("/api/media/repair-accounts").json()
+    assert r["rechecking"] >= 1 and r["job_id"] and r["stories_unrecoverable"] >= 1
+    job = _wait_for_job(r["job_id"])
+    assert job.link_count == r["rechecking"]

@@ -106,6 +106,30 @@ def story_target(key: str) -> Optional[StoryTarget]:
     )
 
 
+_USERNAME_RE = re.compile(r"[A-Za-z0-9._]{1,30}")
+_RESERVED = {"p", "reel", "reels", "tv", "stories", "highlights", "explore", "s", "accounts"}
+
+
+def valid_username(name: Optional[str]) -> Optional[str]:
+    """`name` if it looks like an Instagram username (safe as a folder name)."""
+    if name and _USERNAME_RE.fullmatch(name) and name.strip(".") and name.lower() not in _RESERVED:
+        return name
+    return None
+
+
+def username_from_url(url: str) -> Optional[str]:
+    """The account named in a link, when it has one:
+    instagram.com/<user>/p/<code>/ or instagram.com/stories/<user>/..."""
+    raw = url.strip()
+    parsed = urlparse(raw if "://" in raw else "https://" + raw)
+    parts = [p for p in parsed.path.split("/") if p]
+    if len(parts) >= 2 and parts[0] == "stories":
+        return valid_username(parts[1])
+    if len(parts) >= 3 and parts[1] in ("p", "reel", "reels", "tv"):
+        return valid_username(parts[0])
+    return None
+
+
 def pk_from_shortcode(shortcode: str) -> int:
     """Decode a shortcode to its numeric media pk (base64url, big-endian).
 

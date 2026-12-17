@@ -2,6 +2,99 @@
 @tailwind components;
 @tailwind utilities;
 
+/*
+ * Theme colours are CSS variables (space-separated RGB, so Tailwind's
+ * opacity modifiers like bg-carbon-800/60 keep working). Every class reads
+ * the variables, so switching theme is one attribute on <html>:
+ * data-theme="light". Light is built from Butter #F7D37B, Raspberry #CF386D
+ * and Eggplant #3D1C4F; each role keeps its job with its lightness flipped.
+ */
+:root {
+  color-scheme: dark;
+  --carbon-default: 25 23 22; /* #191716 */
+  --carbon-500: 59 55 53; /* #3b3735 */
+  --carbon-600: 46 43 41; /* #2e2b29 */
+  --carbon-700: 36 33 32; /* #242120 */
+  --carbon-800: 29 27 26; /* #1d1b1a */
+  --carbon-900: 25 23 22; /* #191716 */
+  --carbon-950: 18 16 16; /* #121010 */
+  --mahogany-default: 68 13 15; /* #440D0F */
+  --mahogany-300: 196 120 123; /* #c4787b */
+  --mahogany-400: 156 59 63; /* #9c3b3f */
+  --mahogany-500: 109 24 27; /* #6d181b */
+  --mahogany-600: 87 17 20; /* #571114 */
+  --mahogany-700: 68 13 15; /* #440D0F */
+  --mahogany-800: 50 8 9; /* #320809 */
+  --mahogany-900: 33 5 6; /* #210506 */
+  --mauve-default: 96 58 64; /* #603A40 */
+  --mauve-300: 169 127 135; /* #a97f87 */
+  --mauve-400: 131 86 94; /* #83565e */
+  --mauve-500: 112 70 77; /* #70464d */
+  --mauve-600: 96 58 64; /* #603A40 */
+  --mauve-700: 77 46 51; /* #4d2e33 */
+  --mauve-800: 58 34 38; /* #3a2226 */
+  --mauve-900: 40 23 26; /* #28171a */
+  --thistle-default: 190 178 200; /* #BEB2C8 */
+  --thistle-100: 239 236 243; /* #efecf3 */
+  --thistle-200: 216 208 223; /* #d8d0df */
+  --thistle-300: 190 178 200; /* #BEB2C8 */
+  --thistle-400: 162 148 176; /* #a294b0 */
+  --thistle-500: 135 119 151; /* #877797 */
+  --thistle-600: 108 94 123; /* #6c5e7b */
+  --thistle-700: 84 72 95; /* #54485f */
+  --rose-default: 132 89 107; /* #84596B */
+  --rose-200: 211 184 195; /* #d3b8c3 */
+  --rose-300: 181 143 160; /* #b58fa0 */
+  --rose-400: 156 113 131; /* #9c7183 */
+  --rose-500: 132 89 107; /* #84596B */
+  --rose-600: 108 71 87; /* #6c4757 */
+  --rose-700: 84 55 68; /* #543744 */
+  --rose-800: 61 39 50; /* #3d2732 */
+}
+
+:root[data-theme="light"] {
+  color-scheme: light;
+  --carbon-default: 255 248 231; /* #FFF8E7 */
+  --carbon-500: 237 191 85; /* #EDBF55 */
+  --carbon-600: 247 211 123; /* #F7D37B */
+  --carbon-700: 251 230 179; /* #FBE6B3 */
+  --carbon-800: 253 240 206; /* #FDF0CE */
+  --carbon-900: 255 248 231; /* #FFF8E7 */
+  --carbon-950: 255 251 242; /* #FFFBF2 */
+  --mahogany-default: 248 208 220; /* #F8D0DC */
+  --mahogany-300: 158 31 74; /* #9E1F4A */
+  --mahogany-400: 207 56 109; /* #CF386D */
+  --mahogany-500: 229 115 151; /* #E57397 */
+  --mahogany-600: 242 175 196; /* #F2AFC4 */
+  --mahogany-700: 248 208 220; /* #F8D0DC */
+  --mahogany-800: 252 228 235; /* #FCE4EB */
+  --mahogany-900: 254 242 245; /* #FEF2F5 */
+  --mauve-default: 180 155 185; /* #B49BB9 */
+  --mauve-300: 110 78 126; /* #6E4E7E */
+  --mauve-400: 139 108 153; /* #8B6C99 */
+  --mauve-500: 180 155 185; /* #B49BB9 */
+  --mauve-600: 205 182 199; /* #CDB6C7 */
+  --mauve-700: 216 191 203; /* #D8BFCB */
+  --mauve-800: 238 223 216; /* #EEDFD8 */
+  --mauve-900: 246 235 224; /* #F6EBE0 */
+  --thistle-default: 88 53 112; /* #583570 */
+  --thistle-100: 61 28 79; /* #3D1C4F */
+  --thistle-200: 74 40 96; /* #4A2860 */
+  --thistle-300: 88 53 112; /* #583570 */
+  --thistle-400: 104 71 125; /* #68477D */
+  --thistle-500: 117 86 137; /* #755689 */
+  --thistle-600: 138 110 155; /* #8A6E9B */
+  --thistle-700: 168 150 182; /* #A896B6 */
+  --rose-default: 207 56 109; /* #CF386D */
+  --rose-200: 122 26 61; /* #7A1A3D */
+  --rose-300: 158 36 80; /* #9E2450 */
+  --rose-400: 207 56 109; /* #CF386D */
+  --rose-500: 196 47 100; /* #C42F64 */
+  --rose-600: 207 56 109; /* #CF386D */
+  --rose-700: 246 206 219; /* #F6CEDB */
+  --rose-800: 251 227 235; /* #FBE3EB */
+}
+
 html {
   scroll-behavior: smooth;
 }
@@ -34,4 +127,22 @@ body {
 
 ::-webkit-scrollbar-thumb:hover {
   @apply bg-mauve-600;
+}
+
+/* Carousel: the centre's full-size file fades in over its thumbnail. */
+@keyframes gg-fade-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+.gg-fade-in {
+  animation: gg-fade-in 220ms ease-out both;
+}
+@media (prefers-reduced-motion: reduce) {
+  .gg-fade-in {
+    animation: none;
+  }
 }

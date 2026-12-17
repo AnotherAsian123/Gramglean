@@ -31,7 +31,8 @@ from ..db.database import session_scope
 from ..db.models import Job, Link, LinkPayload, Media, utcnow
 from ..insta import client as ig
 from ..insta import cookies as cookiestore
-from ..insta.urls import story_target
+from ..insta.urls import story_target, username_from_url, valid_username
+from . import accounts
 from .broker import broker
 from .errors import summarise_error, write_failure_detail
 from .metadata import embed_exif, metadata_payload
@@ -255,8 +256,23 @@ class JobRunner:
         A post link yields one PostInfo; a story link yields one per story
         item (keyed story_<pk>), so de-duplication is per (shortcode, index).
         """
+        for info in infos:
+            # Last resort for the account name: the link itself.
+            if not info.username:
+                info.username = username_from_url(link.url)
         with session_scope() as session:
             from sqlmodel import select
+
+            # Archived items saved without an account name get it now.
+            for info in infos:
+                if info.username:
+                    nameless = session.exec(
+                        select(Media).where(
+                            Media.shortcode == info.shortcode, Media.username.is_(None)
+                        )
+                    ).all()
+                    if nameless and accounts.assign(session, list(nameless), info.username):
+                        self._log.info("Filled in @%s for %s", info.username, info.shortcode)
 
             existing = set(
                 session.exec(
@@ -401,7 +417,7 @@ class JobRunner:
     # ---- files -----------------------------------------------------------
 
     def _target_path(self, info: ig.PostInfo, item: ig.PostItem) -> Path:
-        username = info.username or "unknown"
+        username = valid_username(info.username) or "unknown"
         date = info.taken_at.strftime("%Y%m%d") if info.taken_at else "00000000"
         ext = Path(urlparse(item.url).path).suffix.lower()
         if ext not in _IMAGE_EXTS | _VIDEO_EXTS:

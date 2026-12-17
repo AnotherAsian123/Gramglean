@@ -3,6 +3,7 @@ import { motion } from "framer-motion";
 import { Home, Images, Settings } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 import type { ReactNode } from "react";
+import ThemeToggle from "./ThemeToggle";
 
 interface NavItem {
   to: string;
@@ -63,9 +64,12 @@ export default function Layout({ children }: { children: ReactNode }) {
       {/* Mobile top bar */}
       <header className="sticky top-0 z-40 flex h-14 items-center border-b border-mauve-800/70 bg-carbon/90 px-4 backdrop-blur md:hidden">
         <Wordmark />
+        <ThemeToggle className="ml-auto" />
       </header>
 
-      <main className="mx-auto w-full max-w-6xl px-4 pb-24 pt-6 sm:px-6 md:pb-12 md:pt-10 lg:px-10">
+      <main className="relative mx-auto w-full max-w-6xl px-4 pb-24 pt-6 sm:px-6 md:pb-12 md:pt-16 lg:px-10">
+        {/* Desktop: top-right of the page area, clear of each page's toolbar. */}
+        <ThemeToggle className="absolute right-6 top-4 hidden md:inline-flex lg:right-10" />
         {children}
       </main>
 

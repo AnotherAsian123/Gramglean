@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AnimatePresence } from "framer-motion";
-import { GalleryHorizontal, Loader2, Rows3 } from "lucide-react";
+import { GalleryHorizontal, Loader2, Rows3, UserSearch } from "lucide-react";
 import { api, errorMessage } from "../lib/api";
 import type { Media, UsernameCount } from "../lib/api";
 import { Page } from "../components/Layout";
@@ -129,6 +129,7 @@ export default function Gallery() {
 
   const loadMore = useCallback(() => void fetchPage(false), [fetchPage]);
 
+  const [usernamesVersion, setUsernamesVersion] = useState(0);
   useEffect(() => {
     let stale = false;
     api
@@ -142,7 +143,28 @@ export default function Gallery() {
     return () => {
       stale = true;
     };
-  }, [toast]);
+  }, [toast, usernamesVersion]);
+
+  const unknownCount = usernames.find((u) => u.username === "unknown")?.count ?? 0;
+  const [repairing, setRepairing] = useState(false);
+  const repairAccounts = async () => {
+    setRepairing(true);
+    try {
+      const r = await api.repairAccounts();
+      const parts = [];
+      if (r.fixed_from_links) parts.push(`${r.fixed_from_links} named from their links`);
+      if (r.job_id) parts.push(`re-checking ${r.rechecking} post(s) in job #${r.job_id}`);
+      if (r.stories_unrecoverable)
+        parts.push(`${r.stories_unrecoverable} expired story item(s) can't be looked up`);
+      toast(parts.length ? `${parts.join("; ")}.` : "Nothing to fix.", "success");
+      setUsernamesVersion((v) => v + 1);
+      void fetchPage(true);
+    } catch (err) {
+      toast(errorMessage(err));
+    } finally {
+      setRepairing(false);
+    }
+  };
 
   return (
     <Page>
@@ -218,6 +240,27 @@ export default function Gallery() {
           </div>
         </div>
       </div>
+
+      {unknownCount > 0 && (
+        <div className="mb-5 flex flex-wrap items-center gap-3 rounded-xl border border-mauve-700/70 bg-carbon-800/70 px-4 py-2.5 text-sm">
+          <span className="text-thistle-300">
+            {unknownCount} {unknownCount === 1 ? "item has" : "items have"} no account name.
+          </span>
+          <button
+            type="button"
+            onClick={() => void repairAccounts()}
+            disabled={repairing}
+            className="ml-auto inline-flex items-center gap-1.5 rounded-lg border border-mauve-500/60 bg-carbon-700/80 px-3 py-1.5 text-thistle-200 transition-colors hover:border-rose-400/70 hover:text-thistle-100 disabled:opacity-60"
+          >
+            {repairing ? (
+              <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
+            ) : (
+              <UserSearch className="h-4 w-4" aria-hidden="true" />
+            )}
+            Find account names
+          </button>
+        </div>
+      )}
 
       {items.length === 0 && !loading ? (
         <p className="rounded-xl border border-dashed border-mauve-700/60 px-4 py-16 text-center text-sm text-thistle-500">

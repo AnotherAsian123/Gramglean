@@ -12,8 +12,10 @@ from sqlmodel import Session, func, select
 
 from ..core import config, thumbs
 from ..db.database import get_session
-from ..db.models import Media
+from ..db.models import Job, Link, Media
+from ..jobs import accounts
 from ..jobs.errors import write_failure_detail
+from ..jobs.manager import manager
 
 router = APIRouter()
 log = logging.getLogger(__name__)
@@ -53,6 +55,32 @@ def list_usernames(session: Session = Depends(get_session)) -> list[dict]:
         .order_by(func.count().desc())
     ).all()
     return [{"username": u or "unknown", "count": c} for u, c in rows]
+
+
+@router.post("/media/repair-accounts")
+def repair_accounts(session: Session = Depends(get_session)) -> dict:
+    """Find account names for items saved without one: first from the links
+    they came from (no requests), then by re-checking the remaining posts on
+    Instagram in a normal, rate-limited job (archived files aren't
+    re-downloaded; they just get their name and move to its folder)."""
+    fixed = accounts.repair_from_links()
+    posts, stories = accounts.unknown_post_shortcodes(session)
+    job_id = None
+    if posts:
+        job = Job(link_count=len(posts))
+        session.add(job)
+        session.commit()
+        session.refresh(job)
+        for code in posts:
+            session.add(Link(job_id=job.id, url=f"https://www.instagram.com/p/{code}/",
+                             shortcode=code))
+        session.commit()
+        job_id = job.id
+        manager.submit(job.id)
+    log.info("Account repair: %d fixed from links, %d post(s) re-checking (job %s), "
+             "%d story item(s) not recoverable", fixed, len(posts), job_id, stories)
+    return {"fixed_from_links": fixed, "rechecking": len(posts), "job_id": job_id,
+            "stories_unrecoverable": stories}
 
 
 @router.delete("/media/{media_id}")

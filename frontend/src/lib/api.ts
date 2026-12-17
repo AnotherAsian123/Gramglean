@@ -189,6 +189,14 @@ export const api = {
 
   listUsernames: () => request<UsernameCount[]>("/api/media/usernames"),
 
+  repairAccounts: () =>
+    request<{
+      fixed_from_links: number;
+      rechecking: number;
+      job_id: number | null;
+      stories_unrecoverable: number;
+    }>("/api/media/repair-accounts", { method: "POST" }),
+
   deleteMedia: (id: number) =>
     request<{ ok: boolean }>(`/api/media/${id}`, { method: "DELETE" }),
 

@@ -14,6 +14,7 @@ from .api import companion, cookies, health, jobs, media, queue, settings, ws
 from .core import config
 from .core.logging_setup import prune_old_job_logs, setup_logging
 from .db.database import init_db
+from .jobs import accounts
 from .jobs.broker import broker
 from .jobs.manager import manager
 
@@ -26,6 +27,7 @@ async def lifespan(app: FastAPI):
     config.ensure_dirs()
     init_db()
     prune_old_job_logs()
+    accounts.repair_from_links()
     broker.bind_loop(asyncio.get_running_loop())
     log.info("Gramglean started (port %d)", config.PORT)
     yield

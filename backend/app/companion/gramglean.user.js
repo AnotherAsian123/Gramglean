@@ -36,10 +36,17 @@
       String(o.id || "").startsWith("highlight:") ||
       o.items.some((i) => i && i.product_type === "story"));
 
+  // Instagram names the account `user` in some responses and `owner` in others.
+  const nameOf = (o) =>
+    (o && ((o.user && o.user.username) || (o.owner && o.owner.username))) || null;
+
   function remember(item, reelId, reelUser) {
     const pk = String(item.pk);
-    const user = String((item.user && item.user.username) || reelUser || "").toLowerCase();
-    if (!item.user && reelUser) item = Object.assign({}, item, { user: { username: reelUser } });
+    const name = nameOf(item) || reelUser;
+    const user = String(name || "").toLowerCase();
+    if (name && !(item.user && item.user.username)) {
+      item = Object.assign({}, item, { user: { username: name } });
+    }
     if (reelId) {
       if (!reels.has(reelId)) reels.set(reelId, new Map());
       reels.get(reelId).set(pk, item);
@@ -58,7 +65,7 @@
     }
     if (isReel(node)) {
       const reelId = node.id != null ? String(node.id) : null;
-      const reelUser = node.user && node.user.username;
+      const reelUser = nameOf(node);
       for (const item of node.items) if (isMedia(item)) remember(item, reelId, reelUser);
     }
     for (const key in node) {
