@@ -468,3 +468,55 @@ def test_delete_media_removes_file_sidecar_and_row():
         assert s.get(Media, video_id) is None and s.get(Media, gone_id) is None
         assert s.get(Media, outside_id) is not None
     assert "Refusing to delete media" in (config.LOGS_DIR / "gramglean.log").read_text()
+
+
+# ---- thumbnails & post ordering --------------------------------------------------
+
+def test_thumbnails_are_small_cached_and_removed_with_the_photo():
+    from datetime import datetime
+    from PIL import Image
+    folder = config.DOWNLOAD_DIR / "thumbs-user"
+    folder.mkdir(parents=True, exist_ok=True)
+    big = folder / "20261217_THUMB1.jpg"
+    Image.new("RGB", (1080, 1350), (120, 40, 200)).save(big, quality=92)
+    broken = folder / "20261217_THUMB2.jpg"
+    broken.write_bytes(b"not really a jpeg")
+    with session_scope() as s:
+        rows = [Media(job_id=1, shortcode="THUMB1", child_index=0, username="thumbs-user",
+                      media_type="image", file_path=str(big), taken_at=datetime(2026, 12, 17)),
+                Media(job_id=1, shortcode="THUMB2", child_index=0, username="thumbs-user",
+                      media_type="image", file_path=str(broken), taken_at=datetime(2026, 12, 16))]
+        s.add_all(rows)
+        s.flush()
+        good_id, broken_id = rows[0].id, rows[1].id
+
+    with _client() as client:
+        r = client.get(f"/api/media/{good_id}/thumb?v=THUMB1_0")
+        assert r.status_code == 200 and r.headers["content-type"] == "image/webp"
+        assert "immutable" in r.headers["cache-control"]
+        with Image.open(io.BytesIO(r.content)) as thumb:
+            assert max(thumb.size) == 512 and thumb.size == (410, 512)
+        assert len(r.content) < 60_000
+        cached = config.THUMBS_DIR / f"{good_id}.webp"
+        assert cached.exists()
+        assert client.get(f"/api/media/{good_id}/thumb").content == r.content
+
+        # Unreadable as an image: the original is served instead of an error.
+        r = client.get(f"/api/media/{broken_id}/thumb")
+        assert r.status_code == 200 and r.content == b"not really a jpeg"
+
+        client.delete(f"/api/media/{good_id}")
+        assert not cached.exists()
+
+
+def test_media_list_keeps_a_carousel_together_in_order():
+    from datetime import datetime
+    when = datetime(2030, 1, 1)  # newer than anything else in the test DB
+    with session_scope() as s:
+        for child in (2, 0, 1):  # inserted out of order on purpose
+            s.add(Media(job_id=1, shortcode="CAROUSEL", child_index=child, username="order",
+                        media_type="image", file_path=f"/nowhere/{child}.jpg", taken_at=when))
+    with _client() as client:
+        items = client.get("/api/media?limit=3").json()["items"]
+    assert [(m["shortcode"], m["child_index"]) for m in items] == [
+        ("CAROUSEL", 0), ("CAROUSEL", 1), ("CAROUSEL", 2)]

@@ -10,7 +10,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import FileResponse, Response, StreamingResponse
 from sqlmodel import Session, func, select
 
-from ..core import config
+from ..core import config, thumbs
 from ..db.database import get_session
 from ..db.models import Media
 from ..jobs.errors import write_failure_detail
@@ -37,8 +37,10 @@ def list_media(
         query = query.where(Media.media_type == media_type)
         count_query = count_query.where(Media.media_type == media_type)
     total = session.exec(count_query).one()
+    # Newest post first; a carousel's items stay together, in their own order.
     rows = session.exec(
-        query.order_by(Media.taken_at.desc(), Media.id.desc()).offset(offset).limit(limit)
+        query.order_by(Media.taken_at.desc(), Media.shortcode, Media.child_index)
+        .offset(offset).limit(limit)
     ).all()
     return {"total": total, "items": rows}
 
@@ -76,6 +78,7 @@ def delete_media(media_id: int, session: Session = Depends(get_session)) -> dict
             raise HTTPException(status_code=500, detail=(
                 "Couldn't delete the file — check the downloads folder's permissions. "
                 "See the log file for full details.")) from exc
+    thumbs.remove(media_id)
     session.delete(row)
     session.commit()
     log.info("Deleted media %d (%s child %d): %s",
@@ -100,6 +103,24 @@ def media_file(media_id: int, request: Request, session: Session = Depends(get_s
     if range_header is None:
         return FileResponse(path, media_type=mime, filename=path.name)
     return _range_response(path, mime, range_header)
+
+
+@router.get("/media/{media_id}/thumb")
+def media_thumb(media_id: int, session: Session = Depends(get_session)):
+    """Small WebP for gallery tiles; the original if it can't be thumbnailed."""
+    row = session.get(Media, media_id)
+    if row is None:
+        raise HTTPException(status_code=404, detail="Media not found")
+    source = Path(row.file_path)
+    if not source.exists():
+        raise HTTPException(status_code=404, detail="File missing on disk")
+    thumb = thumbs.get_or_create(media_id, source) if row.media_type == "image" else None
+    if thumb is None:
+        return FileResponse(source, media_type=mimetypes.guess_type(source.name)[0])
+    # The URL carries the post's shortcode (?v=...), so a reused id never
+    # shows a stale cached thumbnail.
+    return FileResponse(thumb, media_type="image/webp",
+                        headers={"Cache-Control": "public, max-age=31536000, immutable"})
 
 
 def _range_response(path: Path, mime: str, range_header: str):

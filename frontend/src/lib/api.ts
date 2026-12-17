@@ -194,6 +194,11 @@ export const api = {
 
   mediaFileUrl: (id: number) => `/api/media/${id}/file`,
 
+  /** Small WebP for tiles. `v` makes the URL unique per photo, so the
+   * long-lived browser cache can never show a reused id's old thumbnail. */
+  mediaThumbUrl: (media: Pick<Media, "id" | "shortcode" | "child_index">) =>
+    `/api/media/${media.id}/thumb?v=${encodeURIComponent(media.shortcode)}_${media.child_index}`,
+
   listCookies: () => request<CookieFile[]>("/api/cookies"),
 
   uploadCookie: (file: File) => {

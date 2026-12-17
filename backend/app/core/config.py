@@ -30,6 +30,7 @@ STATIC_DIR = Path(os.getenv("STATIC_DIR", "/app/static"))
 
 COOKIES_DIR = CONFIG_DIR / "cookies"
 LOGS_DIR = CONFIG_DIR / "logs"
+THUMBS_DIR = CONFIG_DIR / "thumbs"  # gallery thumbnails, ~40 KB each
 DB_PATH = CONFIG_DIR / "gramglean.db"
 
 PORT = _int("PORT", 8080)
@@ -62,5 +63,5 @@ IG_APP_ID = "936619743392459"
 
 
 def ensure_dirs() -> None:
-    for path in (CONFIG_DIR, COOKIES_DIR, LOGS_DIR, DOWNLOAD_DIR):
+    for path in (CONFIG_DIR, COOKIES_DIR, LOGS_DIR, THUMBS_DIR, DOWNLOAD_DIR):
         path.mkdir(parents=True, exist_ok=True)

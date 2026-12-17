@@ -1,14 +1,26 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AnimatePresence } from "framer-motion";
-import { Loader2 } from "lucide-react";
+import { GalleryHorizontal, Loader2, Rows3 } from "lucide-react";
 import { api, errorMessage } from "../lib/api";
 import type { Media, UsernameCount } from "../lib/api";
 import { Page } from "../components/Layout";
-import MediaGrid from "../components/MediaGrid";
+import PostRows, { groupByPost } from "../components/PostRows";
+import CarouselView from "../components/CarouselView";
 import Lightbox from "../components/Lightbox";
 import { useToast } from "../components/Toast";
 
 type MediaTypeFilter = "" | "image" | "video";
+type GalleryView = "rows" | "carousel";
+
+const VIEW_KEY = "gramglean.galleryView";
+
+function savedView(): GalleryView {
+  try {
+    return localStorage.getItem(VIEW_KEY) === "carousel" ? "carousel" : "rows";
+  } catch {
+    return "rows";
+  }
+}
 
 const PAGE_SIZE = 60;
 
@@ -26,7 +38,20 @@ export default function Gallery() {
   const [mediaType, setMediaType] = useState<MediaTypeFilter>("");
   const [loading, setLoading] = useState(true);
   const [lightbox, setLightbox] = useState<number | null>(null);
+  const [view, setView] = useState<GalleryView>(savedView);
+  const [carouselIndex, setCarouselIndex] = useState(0);
   const { toast } = useToast();
+
+  const changeView = (next: GalleryView) => {
+    setView(next);
+    try {
+      localStorage.setItem(VIEW_KEY, next);
+    } catch {
+      // private mode / storage disabled: the choice just isn't remembered
+    }
+  };
+
+  const groups = useMemo(() => groupByPost(items), [items]);
 
   // The offset for "Load more" is derived from a ref kept in sync with the
   // items state, so the callback never sees a stale item count.
@@ -88,6 +113,7 @@ export default function Gallery() {
       setLightbox((i) =>
         i === null || remaining.length === 0 ? null : Math.min(i, remaining.length - 1),
       );
+      setCarouselIndex((i) => Math.max(0, Math.min(i, remaining.length - 1)));
       toast("Deleted from disk.", "success");
     },
     [toast],
@@ -97,8 +123,11 @@ export default function Gallery() {
   // changes with the filters).
   useEffect(() => {
     setLightbox(null);
+    setCarouselIndex(0);
     void fetchPage(true);
   }, [fetchPage]);
+
+  const loadMore = useCallback(() => void fetchPage(false), [fetchPage]);
 
   useEffect(() => {
     let stale = false;
@@ -123,6 +152,33 @@ export default function Gallery() {
           {total} {total === 1 ? "item" : "items"}
         </span>
         <div className="ml-auto flex flex-wrap items-center gap-2">
+          <div
+            role="group"
+            aria-label="Gallery view"
+            className="flex overflow-hidden rounded-lg border border-mauve-500/60"
+          >
+            {(
+              [
+                { value: "rows", label: "Rows", Icon: Rows3 },
+                { value: "carousel", label: "Carousel", Icon: GalleryHorizontal },
+              ] as const
+            ).map(({ value, label, Icon }) => (
+              <button
+                key={value}
+                type="button"
+                onClick={() => changeView(value)}
+                aria-pressed={view === value}
+                className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-sm transition-colors ${
+                  view === value
+                    ? "bg-rose-600/50 text-thistle-100"
+                    : "bg-carbon-700 text-thistle-400 hover:text-thistle-200"
+                }`}
+              >
+                <Icon className="h-4 w-4" aria-hidden="true" />
+                {label}
+              </button>
+            ))}
+          </div>
           <label htmlFor="username-filter" className="sr-only">
             Filter by account
           </label>
@@ -167,14 +223,26 @@ export default function Gallery() {
         <p className="rounded-xl border border-dashed border-mauve-700/60 px-4 py-16 text-center text-sm text-thistle-500">
           Nothing here yet — download some posts and they'll show up in your gallery.
         </p>
+      ) : view === "carousel" ? (
+        items.length > 0 && (
+          <CarouselView
+            items={items}
+            index={Math.min(carouselIndex, items.length - 1)}
+            total={total}
+            active={lightbox === null}
+            onIndexChange={setCarouselIndex}
+            onOpen={setLightbox}
+            onNeedMore={loadMore}
+          />
+        )
       ) : (
-        <MediaGrid items={items} onSelect={(i) => setLightbox(i)} />
+        <PostRows groups={groups} onSelect={setLightbox} />
       )}
 
       <div className="mt-6 flex justify-center">
         {loading ? (
           <Loader2 className="h-6 w-6 animate-spin text-thistle-500" aria-label="Loading media" />
-        ) : items.length < total ? (
+        ) : view === "rows" && items.length < total ? (
           <button
             type="button"
             onClick={() => void fetchPage(false)}
@@ -191,7 +259,10 @@ export default function Gallery() {
             items={items}
             index={lightbox}
             onClose={() => setLightbox(null)}
-            onNavigate={setLightbox}
+            onNavigate={(i) => {
+              setLightbox(i);
+              if (view === "carousel") setCarouselIndex(i);
+            }}
             onDelete={deleteMedia}
           />
         )}
