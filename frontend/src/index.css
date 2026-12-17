@@ -6,50 +6,51 @@
  * Theme colours are CSS variables (space-separated RGB, so Tailwind's
  * opacity modifiers like bg-carbon-800/60 keep working). Every class reads
  * the variables, so switching theme is one attribute on <html>:
- * data-theme="light". Light is built from Butter #F7D37B, Raspberry #CF386D
- * and Eggplant #3D1C4F; each role keeps its job with its lightness flipped.
+ * data-theme="light". Dark is built from Ice blue #CBEAFB, Violet #703DC6
+ * and Midnight #16112B; light from Butter #F7D37B, Raspberry #CF386D and
+ * Eggplant #3D1C4F. Each role keeps its job with its lightness flipped.
  */
 :root {
   color-scheme: dark;
-  --carbon-default: 25 23 22; /* #191716 */
-  --carbon-500: 59 55 53; /* #3b3735 */
-  --carbon-600: 46 43 41; /* #2e2b29 */
-  --carbon-700: 36 33 32; /* #242120 */
-  --carbon-800: 29 27 26; /* #1d1b1a */
-  --carbon-900: 25 23 22; /* #191716 */
-  --carbon-950: 18 16 16; /* #121010 */
-  --mahogany-default: 68 13 15; /* #440D0F */
-  --mahogany-300: 196 120 123; /* #c4787b */
-  --mahogany-400: 156 59 63; /* #9c3b3f */
-  --mahogany-500: 109 24 27; /* #6d181b */
-  --mahogany-600: 87 17 20; /* #571114 */
-  --mahogany-700: 68 13 15; /* #440D0F */
-  --mahogany-800: 50 8 9; /* #320809 */
-  --mahogany-900: 33 5 6; /* #210506 */
-  --mauve-default: 96 58 64; /* #603A40 */
-  --mauve-300: 169 127 135; /* #a97f87 */
-  --mauve-400: 131 86 94; /* #83565e */
-  --mauve-500: 112 70 77; /* #70464d */
-  --mauve-600: 96 58 64; /* #603A40 */
-  --mauve-700: 77 46 51; /* #4d2e33 */
-  --mauve-800: 58 34 38; /* #3a2226 */
-  --mauve-900: 40 23 26; /* #28171a */
-  --thistle-default: 190 178 200; /* #BEB2C8 */
-  --thistle-100: 239 236 243; /* #efecf3 */
-  --thistle-200: 216 208 223; /* #d8d0df */
-  --thistle-300: 190 178 200; /* #BEB2C8 */
-  --thistle-400: 162 148 176; /* #a294b0 */
-  --thistle-500: 135 119 151; /* #877797 */
-  --thistle-600: 108 94 123; /* #6c5e7b */
-  --thistle-700: 84 72 95; /* #54485f */
-  --rose-default: 132 89 107; /* #84596B */
-  --rose-200: 211 184 195; /* #d3b8c3 */
-  --rose-300: 181 143 160; /* #b58fa0 */
-  --rose-400: 156 113 131; /* #9c7183 */
-  --rose-500: 132 89 107; /* #84596B */
-  --rose-600: 108 71 87; /* #6c4757 */
-  --rose-700: 84 55 68; /* #543744 */
-  --rose-800: 61 39 50; /* #3d2732 */
+  --carbon-default: 22 17 43; /* #16112B */
+  --carbon-500: 59 49 102; /* #3B3166 */
+  --carbon-600: 44 36 82; /* #2C2452 */
+  --carbon-700: 34 27 66; /* #221B42 */
+  --carbon-800: 27 21 53; /* #1B1535 */
+  --carbon-900: 22 17 43; /* #16112B */
+  --carbon-950: 14 10 30; /* #0E0A1E */
+  --mahogany-default: 90 26 71; /* #5A1A47 */
+  --mahogany-300: 245 154 194; /* #F59AC2 */
+  --mahogany-400: 208 69 127; /* #D0457F */
+  --mahogany-500: 155 42 102; /* #9B2A66 */
+  --mahogany-600: 122 33 86; /* #7A2156 */
+  --mahogany-700: 90 26 71; /* #5A1A47 */
+  --mahogany-800: 66 19 55; /* #421337 */
+  --mahogany-900: 43 12 37; /* #2B0C25 */
+  --mauve-default: 63 52 112; /* #3F3470 */
+  --mauve-300: 169 155 214; /* #A99BD6 */
+  --mauve-400: 126 109 184; /* #7E6DB8 */
+  --mauve-500: 92 77 150; /* #5C4D96 */
+  --mauve-600: 63 52 112; /* #3F3470 */
+  --mauve-700: 50 41 91; /* #32295B */
+  --mauve-800: 39 31 73; /* #271F49 */
+  --mauve-900: 29 23 56; /* #1D1738 */
+  --thistle-default: 182 217 238; /* #B6D9EE */
+  --thistle-100: 238 248 254; /* #EEF8FE */
+  --thistle-200: 203 234 251; /* #CBEAFB */
+  --thistle-300: 182 217 238; /* #B6D9EE */
+  --thistle-400: 163 198 222; /* #A3C6DE */
+  --thistle-500: 143 177 204; /* #8FB1CC */
+  --thistle-600: 117 144 174; /* #7590AE */
+  --thistle-700: 90 113 144; /* #5A7190 */
+  --rose-default: 112 61 198; /* #703DC6 */
+  --rose-200: 211 191 247; /* #D3BFF7 */
+  --rose-300: 174 138 240; /* #AE8AF0 */
+  --rose-400: 143 98 224; /* #8F62E0 */
+  --rose-500: 112 61 198; /* #703DC6 */
+  --rose-600: 112 61 198; /* #703DC6 */
+  --rose-700: 83 40 158; /* #53289E */
+  --rose-800: 58 28 114; /* #3A1C72 */
 }
 
 :root[data-theme="light"] {
