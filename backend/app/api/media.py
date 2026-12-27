@@ -39,9 +39,18 @@ def list_media(
         query = query.where(Media.media_type == media_type)
         count_query = count_query.where(Media.media_type == media_type)
     total = session.exec(count_query).one()
-    # Newest post first; a carousel's items stay together, in their own order.
+    # Newest download first (by the job that last added to the post), so a
+    # just-downloaded older post shows at the top; within a job, newest post
+    # first; a carousel's items stay together, in their own order.
+    latest = (
+        select(Media.shortcode, func.max(Media.job_id).label("latest_job"))
+        .group_by(Media.shortcode)
+        .subquery()
+    )
     rows = session.exec(
-        query.order_by(Media.taken_at.desc(), Media.shortcode, Media.child_index)
+        query.join(latest, latest.c.shortcode == Media.shortcode)
+        .order_by(latest.c.latest_job.desc(), Media.taken_at.desc(),
+                  Media.shortcode, Media.child_index)
         .offset(offset).limit(limit)
     ).all()
     return {"total": total, "items": rows}

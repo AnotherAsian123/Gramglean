@@ -521,15 +521,41 @@ def test_thumbnails_are_small_cached_and_removed_with_the_photo():
 
 def test_media_list_keeps_a_carousel_together_in_order():
     from datetime import datetime
-    when = datetime(2030, 1, 1)  # newer than anything else in the test DB
+    when = datetime(2030, 1, 1)
     with session_scope() as s:
         for child in (2, 0, 1):  # inserted out of order on purpose
-            s.add(Media(job_id=1, shortcode="CAROUSEL", child_index=child, username="order",
+            s.add(Media(job_id=9000, shortcode="CAROUSEL", child_index=child, username="order",
                         media_type="image", file_path=f"/nowhere/{child}.jpg", taken_at=when))
     with _client() as client:
         items = client.get("/api/media?limit=3").json()["items"]
     assert [(m["shortcode"], m["child_index"]) for m in items] == [
         ("CAROUSEL", 0), ("CAROUSEL", 1), ("CAROUSEL", 2)]
+
+
+def test_newest_download_comes_first_even_for_an_older_post():
+    """An 8 Dec post downloaded today must not sink below posts from 20 Dec
+    that were downloaded last week (the gallery used to sort by post date)."""
+    from datetime import datetime
+    with session_scope() as s:
+        # Earlier job: two recent posts.
+        for code, day in (("RECENT1", 20), ("RECENT2", 21)):
+            s.add(Media(job_id=9100, shortcode=code, child_index=0, username="order",
+                        media_type="image", file_path=f"/nowhere/{code}.jpg",
+                        taken_at=datetime(2031, 12, day)))
+        # Later job: an older post with three items, plus a newer one.
+        for child in range(3):
+            s.add(Media(job_id=9101, shortcode="OLDPOST", child_index=child, username="order",
+                        media_type="image", file_path=f"/nowhere/old{child}.jpg",
+                        taken_at=datetime(2031, 12, 8)))
+        s.add(Media(job_id=9101, shortcode="SAMEJOB", child_index=0, username="order",
+                    media_type="image", file_path="/nowhere/same.jpg", taken_at=datetime(2031, 12, 9)))
+    with _client() as client:
+        items = client.get("/api/media?limit=6").json()["items"]
+    assert [(m["shortcode"], m["child_index"]) for m in items] == [
+        ("SAMEJOB", 0),  # newest job first; within a job, newest post first
+        ("OLDPOST", 0), ("OLDPOST", 1), ("OLDPOST", 2),
+        ("RECENT2", 0), ("RECENT1", 0),
+    ]
 
 
 # ---- account names -------------------------------------------------------------
