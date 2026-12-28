@@ -1,4 +1,5 @@
 import { memo } from "react";
+import type { CSSProperties } from "react";
 import { Play } from "lucide-react";
 import { api } from "../lib/api";
 import type { Media } from "../lib/api";
@@ -70,48 +71,65 @@ const PostRow = memo(function PostRow({
         <p className="mb-2 line-clamp-1 max-w-3xl text-xs text-thistle-500">{first.caption}</p>
       )}
       <div className="flex snap-x snap-proximity gap-2 overflow-x-auto pb-2 [scrollbar-width:thin]">
-        {group.items.map((media, offset) => {
-          const label = media.caption
-            ? media.caption.slice(0, 80)
-            : `Post by ${media.username ?? "unknown"}`;
-          return (
-            <button
-              key={media.id}
-              type="button"
-              onClick={() => onSelect(group.start + offset)}
-              style={{ aspectRatio: aspectOf(media) }}
-              className="group relative h-44 shrink-0 snap-start overflow-hidden rounded-xl border border-mauve-800/70 bg-carbon-700 transition-colors hover:border-rose-500/60 sm:h-56"
-            >
-              {media.media_type === "video" ? (
-                <>
-                  <video
-                    src={api.mediaFileUrl(media.id)}
-                    muted
-                    playsInline
-                    preload="metadata"
-                    tabIndex={-1}
-                    aria-hidden="true"
-                    className="h-full w-full object-cover"
-                  />
-                  <span className="absolute inset-0 flex items-center justify-center bg-carbon-950/25 transition-colors group-hover:bg-carbon-950/10">
-                    <Play className="h-8 w-8 text-thistle-100 drop-shadow-lg" aria-hidden="true" />
-                  </span>
-                  <span className="sr-only">{`Video: ${label}`}</span>
-                </>
-              ) : (
-                <img
-                  src={api.mediaThumbUrl(media)}
-                  alt={label}
-                  loading="lazy"
-                  decoding="async"
-                  draggable={false}
-                  className="h-full w-full object-cover transition-transform duration-300 group-hover:scale-[1.03]"
-                />
-              )}
-            </button>
-          );
-        })}
+        {group.items.map((media, offset) => (
+          <MediaTile
+            key={media.id}
+            media={media}
+            onClick={() => onSelect(group.start + offset)}
+            style={{ aspectRatio: aspectOf(media) }}
+            className="h-44 shrink-0 snap-start sm:h-56"
+          />
+        ))}
       </div>
     </section>
   );
 });
+
+interface MediaTileProps {
+  media: Media;
+  onClick: () => void;
+  /** Sizing only; the look is the same everywhere. */
+  className: string;
+  style?: CSSProperties;
+}
+
+export function MediaTile({ media, onClick, className, style }: MediaTileProps) {
+  const label = media.caption
+    ? media.caption.slice(0, 80)
+    : `Post by ${media.username ?? "unknown"}`;
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      style={style}
+      className={`group relative overflow-hidden rounded-xl border border-mauve-800/70 bg-carbon-700 transition-colors hover:border-rose-500/60 ${className}`}
+    >
+      {media.media_type === "video" ? (
+        <>
+          <video
+            src={api.mediaFileUrl(media.id)}
+            muted
+            playsInline
+            preload="metadata"
+            tabIndex={-1}
+            aria-hidden="true"
+            className="h-full w-full object-cover"
+          />
+          <span className="absolute inset-0 flex items-center justify-center bg-carbon-950/25 transition-colors group-hover:bg-carbon-950/10">
+            <Play className="h-8 w-8 text-thistle-100 drop-shadow-lg" aria-hidden="true" />
+          </span>
+          <span className="sr-only">{`Video: ${label}`}</span>
+        </>
+      ) : (
+        <img
+          src={api.mediaThumbUrl(media)}
+          alt={label}
+          loading="lazy"
+          decoding="async"
+          draggable={false}
+          className="h-full w-full object-cover transition-transform duration-300 group-hover:scale-[1.03]"
+        />
+      )}
+    </button>
+  );
+}

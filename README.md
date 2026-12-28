@@ -52,7 +52,7 @@ into a local folder, with a sleek web UI and a built-in gallery.
   PhotoPrism index them natively. Videos and non-JPEGs get a JSON sidecar.
   The original post date is also set as the file's modification time.
 - 🖼 **Built-in gallery** with lightbox, keyboard navigation, and seekable
-  video playback.
+  video playback. Each job's page also shows just the files it downloaded.
 
 ---
 

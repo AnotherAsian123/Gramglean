@@ -3,19 +3,22 @@ import { Link as RouterLink, useParams } from "react-router-dom";
 import { motion } from "framer-motion";
 import { AlertTriangle, ArrowLeft, Loader2, RefreshCw, XCircle } from "lucide-react";
 import { api, errorMessage, isJobActive } from "../lib/api";
+import { useJobMedia } from "../lib/useJobMedia";
 import { useJobSocket } from "../lib/useJobSocket";
 import { timeAgo } from "../lib/format";
+import JobGallery from "../components/JobGallery";
 import { Page } from "../components/Layout";
 import StatusBadge from "../components/StatusBadge";
 import { useToast } from "../components/Toast";
 
-type Tab = "links" | "log" | "failures";
+type Tab = "downloads" | "links" | "log" | "failures";
 
 export default function JobView() {
   const { id } = useParams();
   const jobId = id !== undefined && /^\d+$/.test(id) ? Number(id) : null;
   const { job, links, connection } = useJobSocket(jobId);
-  const [tab, setTab] = useState<Tab>("links");
+  const [media, setMedia] = useJobMedia(jobId, job?.downloaded);
+  const [tab, setTab] = useState<Tab>("downloads");
   const [logLines, setLogLines] = useState<string[]>([]);
   const [failureLines, setFailureLines] = useState<string[]>([]);
   const [refresh, setRefresh] = useState(0);
@@ -211,30 +214,32 @@ export default function JobView() {
       {/* Tabs */}
       {job && (
         <>
-          <div className="mb-4 flex items-center gap-1 border-b border-mauve-800/60">
-            {(["links", "log", "failures"] as const).map((t) => (
+          <div className="mb-4 flex items-center gap-1 overflow-x-auto border-b border-mauve-800/60 [scrollbar-width:none]">
+            {(["downloads", "links", "log", "failures"] as const).map((t) => (
               <button
                 key={t}
                 type="button"
                 onClick={() => setTab(t)}
-                className={`relative px-4 py-2.5 text-sm font-medium transition-colors ${
+                className={`relative shrink-0 whitespace-nowrap px-3 py-2.5 text-sm font-medium transition-colors sm:px-4 ${
                   tab === t ? "text-thistle-100" : "text-thistle-500 hover:text-thistle-300"
                 }`}
               >
-                {t === "links"
-                  ? `Links (${links.length})`
-                  : t === "log"
-                    ? "Activity log"
-                    : `Failures (${failureLines.length})`}
+                {t === "downloads"
+                  ? `Downloads (${media?.length ?? job.downloaded})`
+                  : t === "links"
+                    ? `Links (${links.length})`
+                    : t === "log"
+                      ? "Activity log"
+                      : `Failures (${failureLines.length})`}
                 {tab === t && (
                   <motion.span
                     layoutId="job-tab-underline"
-                    className="absolute inset-x-2 -bottom-px h-0.5 rounded-full bg-rose-400"
+                    className="absolute inset-x-2 bottom-0 h-0.5 rounded-full bg-rose-400"
                   />
                 )}
               </button>
             ))}
-            {tab !== "links" && (
+            {(tab === "log" || tab === "failures") && (
               <button
                 type="button"
                 aria-label="Refresh log data"
@@ -245,6 +250,14 @@ export default function JobView() {
               </button>
             )}
           </div>
+
+          {tab === "downloads" && (
+            <JobGallery
+              items={media}
+              active={isJobActive(job.status)}
+              onDeleted={(id) => setMedia((prev) => prev && prev.filter((m) => m.id !== id))}
+            />
+          )}
 
           {tab === "links" && (
             <ul className="divide-y divide-mauve-800/60 rounded-xl border border-mauve-800/60 bg-carbon-700/40">

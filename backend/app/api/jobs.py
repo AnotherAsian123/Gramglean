@@ -9,7 +9,7 @@ from sqlmodel import Session, select
 
 from ..core.logging_setup import job_error_log_path, job_log_path
 from ..db.database import get_session
-from ..db.models import Job, Link
+from ..db.models import Job, Link, Media
 from ..jobs.manager import manager
 
 router = APIRouter()
@@ -46,6 +46,16 @@ def get_job(job_id: int, session: Session = Depends(get_session)) -> JobWithLink
         raise HTTPException(status_code=404, detail="Job not found")
     links = session.exec(select(Link).where(Link.job_id == job_id).order_by(Link.id)).all()
     return JobWithLinks(job=job, links=list(links))
+
+
+@router.get("/jobs/{job_id}/media", response_model=list[Media])
+def job_media(job_id: int, session: Session = Depends(get_session)) -> list[Media]:
+    """The files this job downloaded, in the gallery's order. Items it skipped
+    belong to the job that first saved them, so they aren't included."""
+    return session.exec(
+        select(Media).where(Media.job_id == job_id)
+        .order_by(Media.taken_at.desc(), Media.shortcode, Media.child_index)
+    ).all()
 
 
 @router.post("/jobs/{job_id}/cancel")

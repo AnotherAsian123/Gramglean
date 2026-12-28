@@ -558,6 +558,21 @@ def test_newest_download_comes_first_even_for_an_older_post():
     ]
 
 
+def test_job_media_lists_only_that_jobs_files_in_gallery_order():
+    from datetime import datetime
+    rows = [(901, "JOBOLD", 0, datetime(2026, 1, 1)), (901, "JOBNEW", 1, datetime(2026, 2, 1)),
+            (902, "OTHERJOB", 0, datetime(2026, 3, 1)), (901, "JOBNEW", 0, datetime(2026, 2, 1))]
+    with session_scope() as s:
+        for job_id, code, child, when in rows:
+            s.add(Media(job_id=job_id, shortcode=code, child_index=child, username="jobmedia",
+                        media_type="image", file_path=f"/nowhere/{code}{child}.jpg", taken_at=when))
+    with _client() as client:
+        items = client.get("/api/jobs/901/media").json()
+        assert client.get("/api/jobs/999999/media").json() == []
+    assert [(m["shortcode"], m["child_index"]) for m in items] == [
+        ("JOBNEW", 0), ("JOBNEW", 1), ("JOBOLD", 0)]
+
+
 # ---- account names -------------------------------------------------------------
 
 def test_username_read_from_owner_and_caption():

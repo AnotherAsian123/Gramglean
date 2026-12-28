@@ -164,6 +164,8 @@ export const api = {
 
   getJob: (id: number) => request<JobDetail>(`/api/jobs/${id}`),
 
+  getJobMedia: (id: number) => request<Media[]>(`/api/jobs/${id}/media`),
+
   cancelJob: (id: number) =>
     request<{ ok: boolean }>(`/api/jobs/${id}/cancel`, { method: "POST" }),
 
