@@ -373,12 +373,18 @@ _MEDIA_KEYS = ("carousel_media", "image_versions2", "video_versions")
 
 def _fetch_via_embed(client: httpx.Client, shortcode: str) -> PostInfo:
     url = f"https://www.instagram.com/p/{shortcode}/"
-    resp = client.get(url)
-    _raise_for_status(resp)
-    if "/accounts/login" in str(resp.url):
-        raise LoginRequired(f"Instagram requires login to view {shortcode}")
+    # Streamed so the page (often 1-2 MB) is only ever held in `page`. An httpx
+    # response refers to itself, so with client.get() each page would stay in
+    # memory until the garbage collector ran, and they pile up during a job.
+    with client.stream("GET", url) as resp:
+        if resp.is_error:
+            resp.read()  # the error detail log quotes the body
+        _raise_for_status(resp)
+        if "/accounts/login" in str(resp.url):
+            raise LoginRequired(f"Instagram requires login to view {shortcode}")
+        page = "".join(resp.iter_text())
 
-    for match in _SCRIPT_RE.finditer(resp.text):
+    for match in _SCRIPT_RE.finditer(page):
         blob = match.group(1)
         if not any(key in blob for key in _MEDIA_KEYS):
             continue

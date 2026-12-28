@@ -25,6 +25,13 @@ ENV PYTHONUNBUFFERED=1 \
     RATE_LIMIT_MIN=2.0 \
     RATE_LIMIT_MAX=5.0
 
+# Memory: by default glibc gives every thread its own heap and keeps freed
+# memory for reuse, so RSS climbs with each job and gallery visit and never
+# comes back down. Two heaps, and hand freed blocks back to the host.
+ENV MALLOC_ARENA_MAX=2 \
+    MALLOC_TRIM_THRESHOLD_=131072 \
+    MALLOC_MMAP_THRESHOLD_=131072
+
 RUN apt-get update \
     && apt-get install -y --no-install-recommends gosu tini ca-certificates curl \
     && rm -rf /var/lib/apt/lists/*

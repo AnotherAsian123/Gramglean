@@ -10,10 +10,9 @@ from __future__ import annotations
 import logging
 import os
 import tempfile
+import threading
 from pathlib import Path
 from typing import Optional
-
-from PIL import Image, ImageOps
 
 from . import config
 
@@ -21,6 +20,11 @@ log = logging.getLogger(__name__)
 
 SIZE = 512  # longest side, px — sharp at 2x for the ~250 px tiles
 QUALITY = 78
+
+# Scrolling into new photos asks for many thumbnails at once; each one being
+# made holds a decoded bitmap plus the WebP encoder's buffers. Two at a time
+# keeps that burst small, and the rest wait their turn.
+_making = threading.BoundedSemaphore(2)
 
 
 def path_for(media_id: int) -> Path:
@@ -33,6 +37,16 @@ def get_or_create(media_id: int, source: Path) -> Optional[Path]:
     thumb = path_for(media_id)
     if thumb.exists():
         return thumb
+    with _making:
+        if thumb.exists():  # another request made it while this one waited
+            return thumb
+        return _create(media_id, source, thumb)
+
+
+def _create(media_id: int, source: Path, thumb: Path) -> Optional[Path]:
+    # Pillow is imported on the first thumbnail made, not at startup (~5 MB).
+    from PIL import Image, ImageOps
+
     try:
         with Image.open(source) as im:
             # JPEG: decode straight at a reduced scale (DCT scaling), so the

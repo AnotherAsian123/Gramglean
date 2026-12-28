@@ -4,12 +4,15 @@ from __future__ import annotations
 
 import base64
 import functools
+import gc
 import io
 import json
 import os
+import subprocess
 import sys
 import tempfile
 import threading
+import tracemalloc
 from pathlib import Path
 
 _TMP = Path(tempfile.mkdtemp(prefix="gramglean-test-"))
@@ -29,6 +32,7 @@ from app.core import config  # noqa: E402
 from app.core.settings_service import EffectiveSettings  # noqa: E402
 from app.db.database import init_db, session_scope  # noqa: E402
 from app.db.models import CookieFile, Job, Link, Media  # noqa: E402
+from app.insta import client as ig  # noqa: E402
 from app.insta.urls import InvalidLink, key_from_url, story_target  # noqa: E402
 from app.jobs import runner as runner_module  # noqa: E402
 from app.jobs.runner import JobRunner  # noqa: E402
@@ -659,3 +663,48 @@ def test_repair_endpoint_rechecks_posts_and_counts_lost_stories():
     assert r["rechecking"] >= 1 and r["job_id"] and r["stories_unrecoverable"] >= 1
     job = _wait_for_job(r["job_id"])
     assert job.link_count == r["rechecking"]
+
+
+# ---- memory ---------------------------------------------------------------
+
+def test_optional_libraries_are_not_loaded_at_startup():
+    """Pillow and cryptography cost ~12 MB; a start without a cookie key or
+    new thumbnails must not pay for them."""
+    code = ("import sys, app.main; "
+            "print([m for m in ('PIL', 'cryptography') if m in sys.modules])")
+    out = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True,
+                         cwd=Path(__file__).resolve().parents[1])
+    assert out.returncode == 0, out.stderr
+    assert out.stdout.strip() == "[]"
+
+
+def test_post_pages_are_released_without_waiting_for_the_garbage_collector():
+    node = {"code": "BIGPAGE", "user": {"username": "someone"}, "taken_at": 1750000000,
+            "image_versions2": {"candidates": [{"url": "https://x.cdninstagram.com/a.jpg"}]}}
+    page = (f"<html>{'x' * 1_000_000}<script type=\"application/json\">"
+            f"{json.dumps(node)}</script></html>")
+    transport = httpx.MockTransport(lambda request: httpx.Response(200, text=page))
+    gc.collect()
+    gc.disable()
+    tracemalloc.start()
+    try:
+        with httpx.Client(transport=transport) as http:
+            for _ in range(8):
+                [info] = ig.fetch(http, "BIGPAGE", authenticated=False)
+                assert info.username == "someone"
+            held = tracemalloc.get_traced_memory()[0]
+    finally:
+        tracemalloc.stop()
+        gc.enable()
+    # MockTransport's own responses keep one copy each; ours must add none.
+    assert held < 9 * len(page)
+
+
+def test_encrypted_cookies_still_round_trip():
+    code = ("from app.core import crypto; data = b'sessionid'; enc = crypto.encrypt(data); "
+            "assert crypto.is_encrypted(enc) and crypto.decrypt(enc) == data; print('ok')")
+    for key in ("a passphrase", base64.urlsafe_b64encode(b"k" * 32).decode()):
+        out = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True,
+                             cwd=Path(__file__).resolve().parents[1],
+                             env={**os.environ, "COOKIE_ENCRYPTION_KEY": key})
+        assert out.stdout.strip() == "ok", out.stderr

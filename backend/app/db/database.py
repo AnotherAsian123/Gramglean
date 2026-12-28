@@ -25,6 +25,8 @@ def get_engine():
             cur.execute("PRAGMA journal_mode=WAL")
             cur.execute("PRAGMA synchronous=NORMAL")
             cur.execute("PRAGMA busy_timeout=10000")
+            # Per connection, up to 5 pooled; the default is 2 MB each.
+            cur.execute("PRAGMA cache_size=-512")
             cur.close()
 
     return _engine
