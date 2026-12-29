@@ -26,13 +26,13 @@ import { aspectOf } from "./PostRows";
 
 const VISIBLE = 2; // neighbours shown each side
 const WINDOW = VISIBLE + 1; // plus one staged (invisible) each side
-const SCALE = [1, 0.52, 0.34, 0.26];
+const SCALE = [1, 0.4, 0.25, 0.2];
 const SCALE_NARROW = [1, 0.6, 0.4, 0.3]; // phones: sides overlap behind the centre
 const OPACITY = [1, 0.82, 0.5, 0];
 const TILT = [0, 14, 22, 26]; // degrees of rotateY, facing the centre
 const DEPTH = [0, -60, -120, -170]; // px translateZ
 const GAP = 18; // px between items on wide screens
-const EDGE = 40; // px kept clear at each side of the stage
+const EDGE = 16; // px kept clear at each side of the stage
 const OVERLAP_NARROW = 0.45;
 // Apple-style tuning: ~0.6 s perceptual duration, bounce 0.18 (≈1% overshoot,
 // a soft landing rather than a wobble). Slower
@@ -104,7 +104,7 @@ export default function CarouselView({
   const scales = narrow ? SCALE_NARROW : SCALE;
   const capH = stage.h * 0.9;
   const capW = narrow
-    ? stage.w * 0.62
+    ? stage.w * 0.68
     : (stage.w - GAP * 4 - EDGE * 2) / (1 + 2 * (SCALE[1] + SCALE[2]));
   const boxOf = (media: Media) => {
     const aspect = aspectOf(media);
