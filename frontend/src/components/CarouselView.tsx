@@ -28,11 +28,17 @@ const VISIBLE = 2; // neighbours shown each side
 const WINDOW = VISIBLE + 1; // plus one staged (invisible) each side
 const SCALE = [1, 0.4, 0.25, 0.2];
 const SCALE_NARROW = [1, 0.6, 0.4, 0.3]; // phones: sides overlap behind the centre
-const OPACITY = [1, 0.82, 0.5, 0];
+const OPACITY = [1, 1, 1, 0]; // whole slide: opaque, so overlaps don't show through
+const DIM = [1, 0.82, 0.5, 0.5]; // its picture, over the slide's stage-coloured backing
 const TILT = [0, 14, 22, 26]; // degrees of rotateY, facing the centre
 const DEPTH = [0, -60, -120, -170]; // px translateZ
 const GAP = 18; // px between items on wide screens
-const EDGE = 16; // px kept clear at each side of the stage
+// px each slide keeps clear of the stage's edge, by distance: slides that
+// would run past it tuck behind the one in front. Leaves room for the arrows,
+// and for the outer neighbour to show from behind the inner one.
+const INSET = [0, 96, 56, 56];
+const INSET_NARROW = [0, 20, 6, 6];
+const PERSPECTIVE = 1600;
 const OVERLAP_NARROW = 0.45;
 // Apple-style tuning: ~0.6 s perceptual duration, bounce 0.18 (≈1% overshoot,
 // a soft landing rather than a wobble). Slower
@@ -103,18 +109,15 @@ export default function CarouselView({
   const narrow = stage.w < 768;
   const scales = narrow ? SCALE_NARROW : SCALE;
   const capH = stage.h * 0.9;
-  const capW = narrow
-    ? stage.w * 0.68
-    : (stage.w - GAP * 4 - EDGE * 2) / (1 + 2 * (SCALE[1] + SCALE[2]));
+  const capW = stage.w * (narrow ? 0.9 : 0.6);
+  // Every item gets the same area (that of a 4:5 portrait this wide), so
+  // landscapes don't end up looking smaller than portraits.
+  const portraitW = stage.w * (narrow ? 0.72 : 0.425);
+  const area = portraitW ** 2 / 0.8;
   const boxOf = (media: Media) => {
     const aspect = aspectOf(media);
-    let h = capH;
-    let w = h * aspect;
-    if (w > capW) {
-      w = capW;
-      h = w / aspect;
-    }
-    return { w, h };
+    const w = Math.min(Math.sqrt(area * aspect), capW, capH * aspect);
+    return { w, h: w / aspect };
   };
 
   const first = Math.max(0, centre - WINDOW);
@@ -125,12 +128,13 @@ export default function CarouselView({
   }));
 
   // Everything the frame loop needs, refreshed on every React render.
-  const view = useRef({ windowItems, scales, narrow, last });
-  view.current = { windowItems, scales, narrow, last };
+  const view = useRef({ windowItems, scales, narrow, last, stageW: stage.w });
+  view.current = { windowItems, scales, narrow, last, stageW: stage.w };
 
   /** Position every mounted slide for the current `pos`. */
   const paint = useCallback(() => {
-    const { windowItems: win, scales: sc, narrow: nar, last: lastIndex } = view.current;
+    const { windowItems: win, scales: sc, narrow: nar, last: lastIndex, stageW } = view.current;
+    const inset = nar ? INSET_NARROW : INSET;
     const pos = spring.current.x;
     if (win.length) {
       // Lay the window out left-to-right at its *current* sizes, then shift
@@ -154,10 +158,15 @@ export default function CarouselView({
         const d = it.index - pos;
         const s = interp(sc, d);
         const tilt = -Math.sign(d) * interp(TILT, d);
+        const z = interp(DEPTH, d);
+        const zoom = PERSPECTIVE / (PERSPECTIVE - z); // how much depth shrinks it on screen
+        const room = Math.max(0, (stageW / 2 - interp(inset, d)) / zoom - shown[k] / 2);
+        const x = clamp(centres[k] - focus, -room, room);
         el.style.transform =
-          `translate3d(${centres[k] - focus - it.w / 2}px, ${-it.h / 2}px, ${interp(DEPTH, d)}px) ` +
+          `translate3d(${x - it.w / 2}px, ${-it.h / 2}px, ${z}px) ` +
           `rotateY(${tilt}deg) scale(${s})`;
         el.style.opacity = String(interp(OPACITY, d));
+        (el.firstElementChild as HTMLElement).style.opacity = String(interp(DIM, d));
         el.style.zIndex = String(100 - Math.round(Math.abs(d) * 10));
         el.style.pointerEvents = Math.abs(d) <= VISIBLE + 0.5 ? "auto" : "none";
       });
@@ -439,7 +448,7 @@ export default function CarouselView({
         onPointerCancel={onPointerEnd}
         onWheel={onWheel}
       >
-        <div className="absolute inset-0" style={{ perspective: "1600px" }}>
+        <div className="absolute inset-0" style={{ perspective: PERSPECTIVE }}>
           {stage.w > 0 &&
             windowItems.map(({ media, index: i, w, h }) => (
               <div
@@ -449,22 +458,24 @@ export default function CarouselView({
                   else slotEls.current.delete(media.id);
                 }}
                 aria-hidden={Math.abs(i - centre) > VISIBLE}
-                className="absolute left-1/2 top-1/2 will-change-transform"
+                className="absolute left-1/2 top-1/2 rounded-2xl bg-carbon-800 will-change-transform"
                 style={{ width: w, height: h }}
               >
-                <Slot
-                  media={media}
-                  isCentre={i === centre}
-                  sharp={settled && i === centre}
-                  onClick={() => {
-                    if (suppressClick.current) return;
-                    if (i === centre) {
-                      if (media.media_type !== "video") onOpen(i);
-                    } else {
-                      goTo(i);
-                    }
-                  }}
-                />
+                <div className="h-full w-full">
+                  <Slot
+                    media={media}
+                    isCentre={i === centre}
+                    sharp={settled && i === centre}
+                    onClick={() => {
+                      if (suppressClick.current) return;
+                      if (i === centre) {
+                        if (media.media_type !== "video") onOpen(i);
+                      } else {
+                        goTo(i);
+                      }
+                    }}
+                  />
+                </div>
               </div>
             ))}
         </div>
